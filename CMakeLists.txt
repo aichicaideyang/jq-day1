@@ -25,4 +25,20 @@ if(BUILD_TESTING)
     add_test(NAME inspect_smoke COMMAND jq_inspect "${smoke}/order.csv" "${smoke}/trade.csv")
     set_tests_properties(inspect_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "orders=2 trades=1 cancels=1 volume_shares=100 turnover_fen=100000")
+
+    add_test(NAME inspect_sze COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv")
+    set_tests_properties(inspect_sze PROPERTIES
+        PASS_REGULAR_EXPRESSION "orders=4 trades=2 cancels=2 volume_shares=300 turnover_fen=307300")
+
+    add_test(NAME trace_orders COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv" --trace-orders)
+    set_tests_properties(trace_orders PROPERTIES
+        PASS_REGULAR_EXPRESSION "000001,2011,1,101,1655256600000123,20220615093000000,1,2,1025,100")
+
+    add_test(NAME trace_sze COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv" --trace-trades)
+    set_tests_properties(trace_sze PROPERTIES
+        PASS_REGULAR_EXPRESSION "000001,2011,7,107,1655256600004123,20220615093000004,4,102,0,0,100,2,300,307300")
+
+    add_test(NAME inspect_errors COMMAND "${CMAKE_COMMAND}"
+        "-DINSPECT=$<TARGET_FILE:jq_inspect>" "-DSMOKE=${smoke}"
+        "-DDATA=${CMAKE_CURRENT_BINARY_DIR}/parser-test-data" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/inspect_errors.cmake")
 endif()

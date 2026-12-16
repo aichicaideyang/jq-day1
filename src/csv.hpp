@@ -2,7 +2,6 @@
 
 #include "jq/events.hpp"
 
-#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +19,7 @@ public:
     Reader(const std::filesystem::path& path, Input input);
     // Empty indicates EOF. Invalid rows and I/O failures throw.
     std::optional<Event> next();
+    std::string location() const;
 
 private:
     std::filesystem::path path_;
@@ -29,8 +29,19 @@ private:
     std::size_t width_ = 0;
     std::string line_;
     std::vector<std::string_view> fields_;
-    std::array<std::size_t, 7> columns_{};
-    std::optional<std::size_t> channel_col_;
+    bool source_format_ = false;
+    // Bind each CSV column once, so row parsing only indexes the line buffer.
+    struct Column {
+        std::string_view name;
+        std::size_t index = std::string_view::npos;
+        bool present() const { return index != std::string_view::npos; }
+    };
+    struct Columns {
+        Column sequenceNo, clockAtArrival, channelNo, TransactTime, SecurityID, ApplSeqNum;
+        Column Side, OrdType, Price, OrderQty;
+        Column ExecType, BidApplSeqNum, OfferApplSeqNum, TradePrice, TradeQty;
+        Column time;
+    } columns_;
 
     bool read_line();
     void split_line();
