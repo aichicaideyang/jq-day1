@@ -29,7 +29,7 @@ private:
     std::size_t width_ = 0;
     std::string line_;
     std::vector<std::string_view> fields_;
-    bool source_format_ = false;
+
     // Bind each CSV column once, so row parsing only indexes the line buffer.
     struct Column {
         std::string_view name;
@@ -40,7 +40,6 @@ private:
         Column sequenceNo, clockAtArrival, channelNo, TransactTime, SecurityID, ApplSeqNum;
         Column Side, OrdType, Price, OrderQty;
         Column ExecType, BidApplSeqNum, OfferApplSeqNum, TradePrice, TradeQty;
-        Column time;
     } columns_;
 
     bool read_line();

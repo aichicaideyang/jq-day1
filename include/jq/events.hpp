@@ -8,12 +8,11 @@
 namespace jq {
 
 // A feed market order does not identify its specific execution policy.
-enum class OrderType { Limit, MarketIOC, OwnBest, Market };
-enum class ExecutionType { Trade, Cancel };
+enum class OrderType : char { Market = '1', Limit = '2', OwnBest = 'U' };
+enum class ExecutionType : char { Trade = 'F', Cancel = '4' };
 
 // The member names mirror the source columns. Prices are integer fen and
 // quantities are shares. TransactTime keeps the source text at full precision.
-// The old smoke format leaves unavailable metadata zero-initialized.
 struct Order {
     Seq sequenceNo{};
     std::int64_t clockAtArrival{};
@@ -25,7 +24,6 @@ struct Order {
     OrderType OrdType{};
     jq::Price Price{};
     Qty OrderQty{};
-    Time time{}; // legacy CSV only, milliseconds since midnight
 };
 
 struct Trade {
@@ -40,7 +38,6 @@ struct Trade {
     OrderId OfferApplSeqNum{};
     Price TradePrice{};
     Qty TradeQty{};
-    Time time{}; // legacy CSV only
 };
 
 using Event = std::variant<Order, Trade>;

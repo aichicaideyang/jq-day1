@@ -65,16 +65,6 @@ void trace_metadata(const auto& row) {
     std::cout << ',';
 }
 
-char order_code(jq::OrderType type) {
-    switch (type) {
-        case jq::OrderType::Market: return '1';
-        case jq::OrderType::Limit: return '2';
-        case jq::OrderType::OwnBest: return 'U';
-        case jq::OrderType::MarketIOC: return 'I'; // legacy format only
-    }
-    throw std::logic_error("unknown order type");
-}
-
 void check_security(const std::string& id, Totals& totals) {
     if (id.empty()) return;
     if (totals.security.empty()) totals.security = id;
@@ -89,8 +79,8 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 increment(totals.orders);
                 if (trace == Trace::Orders) {
                     trace_metadata(*order);
-                    std::cout << (order->Side == jq::Side::Buy ? '1' : '2') << ','
-                              << order_code(order->OrdType) << ',' << order->Price << ','
+                    std::cout << static_cast<char>(order->Side) << ','
+                              << static_cast<char>(order->OrdType) << ',' << order->Price << ','
                               << order->OrderQty << '\n';
                 }
             } else {
@@ -99,7 +89,7 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 apply(trade, totals);
                 if (trace == Trace::Trades) {
                     trace_metadata(trade);
-                    std::cout << (trade.ExecType == jq::ExecutionType::Trade ? 'F' : '4') << ','
+                    std::cout << static_cast<char>(trade.ExecType) << ','
                               << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ','
                               << trade.TradePrice << ',' << trade.TradeQty << ','
                               << totals.trades << ',' << totals.volume << ',' << totals.turnover << '\n';

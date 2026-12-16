@@ -1,19 +1,13 @@
 #include "csv.hpp"
 
-#include <algorithm>
-#include <array>
 #include <charconv>
 #include <limits>
 #include <stdexcept>
 #include <system_error>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace jq {
 namespace {
-
-using Header = std::array<std::string_view, 7>;
-constexpr Header order_header{"seq", "time", "id", "side", "type", "price", "qty"};
-constexpr Header trade_header{"seq", "time", "type", "buy_id", "sell_id", "price", "qty"};
 
 [[noreturn]] void invalid(std::string_view field, std::string_view reason) {
     throw std::invalid_argument(std::string(field) + ": " + std::string(reason));
@@ -57,37 +51,17 @@ std::int64_t parse_decimal(std::string_view value, std::string_view name, unsign
     return result;
 }
 
-Time parse_time(std::string_view value) {
-    if (value.size() != 12 || value[2] != ':' || value[5] != ':' || value[8] != '.') {
-        invalid("time", "expected HH:MM:SS.mmm");
-    }
-    const auto hours = parse_integer<unsigned>(value.substr(0, 2), "time");
-    const auto minutes = parse_integer<unsigned>(value.substr(3, 2), "time");
-    const auto seconds = parse_integer<unsigned>(value.substr(6, 2), "time");
-    const auto millis = parse_integer<unsigned>(value.substr(9, 3), "time");
-    if (hours >= 24 || minutes >= 60 || seconds >= 60) {
-        invalid("time", "clock value out of range");
-    }
-    return static_cast<Time>(((hours * 60 + minutes) * 60 + seconds) * 1000 + millis);
+Side parse_side(std::string_view value) {
+    if (value == "1") return Side::Buy;
+    if (value == "2") return Side::Sell;
+    invalid("Side", "expected 1 or 2");
 }
 
-Side parse_side(std::string_view value, bool source) {
-    if (value == (source ? "1" : "B")) return Side::Buy;
-    if (value == (source ? "2" : "S")) return Side::Sell;
-    invalid(source ? "Side" : "side", source ? "expected 1 or 2" : "expected B or S");
-}
-
-OrderType parse_order_type(std::string_view value, std::string_view name, bool source) {
-    if (source) {
-        if (value == "1") return OrderType::Market;
-        if (value == "2") return OrderType::Limit;
-        if (value == "U" || value == "u") return OrderType::OwnBest;
-        invalid(name, "expected 1, 2 or U");
-    }
-    if (value == "L") return OrderType::Limit;
-    if (value == "I") return OrderType::MarketIOC;
-    if (value == "U") return OrderType::OwnBest;
-    invalid(name, "expected L, I or U");
+OrderType parse_order_type(std::string_view value, std::string_view name) {
+    if (value == "1") return OrderType::Market;
+    if (value == "2") return OrderType::Limit;
+    if (value == "U" || value == "u") return OrderType::OwnBest;
+    invalid(name, "expected 1, 2 or U");
 }
 
 } // namespace
@@ -156,60 +130,39 @@ void Reader::read_header() {
     if (line_.starts_with("\xef\xbb\xbf")) line_.erase(0, 3);
     split_line();
     width_ = fields_.size();
-    std::unordered_set<std::string_view> headings;
-    for (const auto heading : fields_) {
-        if (heading.empty()) invalid("header", "empty column name");
-        if (!headings.insert(heading).second) {
-            invalid("header", "duplicate column " + std::string(heading));
-        }
+    std::unordered_map<std::string_view, std::size_t> headings;
+    for (std::size_t i = 0; i < width_; ++i) {
+        const auto name = fields_[i];
+        if (name.empty()) invalid("header", "empty column name");
+        if (!headings.emplace(name, i).second) invalid("header", "duplicate column " + std::string(name));
     }
 
-    // Extra feed metadata must not change the interpretation of a complete
-    // normalized schema (in particular, the price unit).
-    const auto& normalized = input_ == Input::Orders ? order_header : trade_header;
-    const bool normalized_complete = std::all_of(normalized.begin(), normalized.end(),
-        [&](auto name) { return headings.contains(name); });
-    source_format_ = !normalized_complete &&
-                     (headings.contains("sequenceNo") || headings.contains("clockAtArrival") ||
-                      headings.contains("ApplSeqNum") || headings.contains("TransactTime"));
-    const auto optional = [&](std::string_view name) {
-        const auto column = std::find(fields_.begin(), fields_.end(), name);
-        if (column == fields_.end()) return Column{name};
-        return Column{name, static_cast<std::size_t>(column - fields_.begin())};
-    };
     const auto required = [&](std::string_view name) {
-        auto column = optional(name);
-        if (!column.present()) invalid(name, "required header column is missing");
-        return column;
+        const auto it = headings.find(name);
+        if (it == headings.end()) invalid(name, "required header column is missing");
+        return Column{name, it->second};
     };
 
-    // Only these column bindings depend on the spelling of the CSV headers.
     auto& c = columns_;
-    c.sequenceNo = required(source_format_ ? "sequenceNo" : "seq");
-    if (source_format_) {
-        c.clockAtArrival = required("clockAtArrival");
-        c.channelNo = required("channelNo");
-        c.ApplSeqNum = required("ApplSeqNum");
-        c.TransactTime = required("TransactTime");
-        c.SecurityID = optional("SecurityID");
-    } else {
-        c.time = required("time");
-        c.channelNo = optional("channel");
-    }
+    c.sequenceNo = required("sequenceNo");
+    c.clockAtArrival = required("clockAtArrival");
+    c.channelNo = required("channelNo");
+    c.ApplSeqNum = required("ApplSeqNum");
+    c.TransactTime = required("TransactTime");
+    if (headings.contains("SecurityID")) c.SecurityID = required("SecurityID");
 
     if (input_ == Input::Orders) {
-        if (!source_format_) c.ApplSeqNum = required("id");
-        c.Side = required(source_format_ ? "Side" : "side");
+        c.Side = required("Side");
         const bool alias = !headings.contains("OrdType") && headings.contains("OrderType");
-        c.OrdType = required(source_format_ ? (alias ? "OrderType" : "OrdType") : "type");
-        c.Price = required(source_format_ ? "Price" : "price");
-        c.OrderQty = required(source_format_ ? "OrderQty" : "qty");
+        c.OrdType = required(alias ? "OrderType" : "OrdType");
+        c.Price = required("Price");
+        c.OrderQty = required("OrderQty");
     } else {
-        c.ExecType = required(source_format_ ? "ExecType" : "type");
-        c.BidApplSeqNum = required(source_format_ ? "BidApplSeqNum" : "buy_id");
-        c.OfferApplSeqNum = required(source_format_ ? "OfferApplSeqNum" : "sell_id");
-        c.TradePrice = required(source_format_ ? "TradePrice" : "price");
-        c.TradeQty = required(source_format_ ? "TradeQty" : "qty");
+        c.ExecType = required("ExecType");
+        c.BidApplSeqNum = required("BidApplSeqNum");
+        c.OfferApplSeqNum = required("OfferApplSeqNum");
+        c.TradePrice = required("TradePrice");
+        c.TradeQty = required("TradeQty");
     }
 }
 
@@ -228,14 +181,8 @@ Event Reader::parse() const {
     };
     const auto metadata = [&](auto& row) {
         row.sequenceNo = sequence(c.sequenceNo);
-        if (c.ApplSeqNum.present()) row.ApplSeqNum = sequence(c.ApplSeqNum);
-        if (c.channelNo.present()) {
-            row.channelNo = parse_integer<Channel>(field(c.channelNo), c.channelNo.name);
-        }
-        if (!source_format_) {
-            row.time = parse_time(field(c.time));
-            return;
-        }
+        row.ApplSeqNum = sequence(c.ApplSeqNum);
+        row.channelNo = parse_integer<Channel>(field(c.channelNo), c.channelNo.name);
         const auto raw = field(c.clockAtArrival);
         if (raw.size() != 16) invalid(c.clockAtArrival.name, "expected 16 digits for arrival microseconds");
         row.clockAtArrival = static_cast<std::int64_t>(parse_integer<std::uint64_t>(raw, c.clockAtArrival.name));
@@ -243,27 +190,23 @@ Event Reader::parse() const {
         if (c.SecurityID.present()) row.SecurityID = text(c.SecurityID);
     };
     const auto quantity = [&](const Column& column) {
-        const auto qty = source_format_ ? parse_decimal(field(column), column.name, 0)
-                                        : parse_integer<Qty>(field(column), column.name);
+        const auto qty = parse_decimal(field(column), column.name, 0);
         if (qty <= 0) invalid(column.name, "must be positive");
         return qty;
     };
     const auto price = [&](const Column& column) {
-        return source_format_ ? parse_decimal(field(column), column.name, 2)
-                              : parse_integer<Price>(field(column), column.name);
+        return parse_decimal(field(column), column.name, 2);
     };
 
     if (input_ == Input::Orders) {
         Order order;
         metadata(order);
-        order.Side = parse_side(field(c.Side), source_format_);
-        order.OrdType = parse_order_type(field(c.OrdType), c.OrdType.name, source_format_);
+        order.Side = parse_side(field(c.Side));
+        order.OrdType = parse_order_type(field(c.OrdType), c.OrdType.name);
         order.Price = price(c.Price);
         order.OrderQty = quantity(c.OrderQty);
         if (order.OrdType == OrderType::Limit && order.Price <= 0)
             invalid(c.Price.name, "limit orders require a positive price");
-        if (!source_format_ && order.OrdType != OrderType::Limit && order.Price != 0)
-            invalid(c.Price.name, "I and U require zero");
         return order;
     }
 
@@ -273,20 +216,19 @@ Event Reader::parse() const {
     trade.OfferApplSeqNum = parse_integer<OrderId>(field(c.OfferApplSeqNum), c.OfferApplSeqNum.name);
     trade.TradePrice = price(c.TradePrice);
     trade.TradeQty = quantity(c.TradeQty);
-    if (field(c.ExecType) == (source_format_ ? "F" : "T")) {
+    if (field(c.ExecType) == "F") {
         trade.ExecType = ExecutionType::Trade;
         if (!trade.BidApplSeqNum) invalid(c.BidApplSeqNum.name, "a trade requires a buy order");
         if (!trade.OfferApplSeqNum) invalid(c.OfferApplSeqNum.name, "a trade requires a sell order");
         if (trade.TradePrice <= 0) invalid(c.TradePrice.name, "trades require a positive price");
-    } else if (field(c.ExecType) == (source_format_ ? "4" : "C")) {
+    } else if (field(c.ExecType) == "4") {
         trade.ExecType = ExecutionType::Cancel;
         if ((trade.BidApplSeqNum == 0) == (trade.OfferApplSeqNum == 0)) {
-            invalid(source_format_ ? "BidApplSeqNum/OfferApplSeqNum" : "buy_id/sell_id",
+            invalid("BidApplSeqNum/OfferApplSeqNum",
                     "a cancel requires exactly one order ID");
         }
-        if (!source_format_ && trade.TradePrice != 0) invalid(c.TradePrice.name, "cancels require zero");
     } else {
-        invalid(c.ExecType.name, source_format_ ? "expected F or 4" : "expected T or C");
+        invalid(c.ExecType.name, "expected F or 4");
     }
     return trade;
 }
