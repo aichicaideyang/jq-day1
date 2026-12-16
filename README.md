@@ -1,38 +1,128 @@
 # Day 1 · 深市逐笔 CSV 读取与检查
 
-`jq_inspect` 逐行读取单日、单标的的委托文件和成交撤单文件，校验字段与证券代码，汇总笔数、股数和金额。它还可以分别导出两个文件的明细，便于与参考快照核对。输入文件需要覆盖同一天，日期和时区由数据提供方确认。事件归并、订单关联、撮合和生成快照留到后续阶段。
+`jq_inspect` 读取同一天、同一标的的 Order 和 Trade 两个 CSV，分别输出解析明细和成交统计。**Day 1 用原始 CSV 校验解析结果。** 后续 OrderBook 以参考 Snapshot 为准，核对盘口、成交统计和最终的二进制输出。当前程序不撮合，也不生成快照。
 
-## 在数据机上运行
+## 1. 编译和运行
 
-需要 CMake 3.20 或更新版本和支持 C++20 的编译器，无需联网或安装第三方库。解压后在 `jq-day1` 目录运行以下命令。
+需要 CMake 3.20 或更新版本和支持 C++20 的编译器。以下命令都从 `jq-day1` 根目录执行，适用于 Linux 和 macOS 上的 Make 或 Ninja 构建。
+
+### 第一次用合成样例跑通
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-ctest --test-dir build --output-on-failure
 ./build/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv
 ```
 
-合成样例的预期输出如下。
+预期输出如下。
 
 ```text
 orders=4 trades=2 cancels=2 volume_shares=300 turnover_fen=307300
 ```
 
-将一只股票同一天的两个文件放在 `data/` 下，或直接传入它们的路径。每个标的独立运行，保留 `tests/smoke/` 的合成数据和 CMake 预期结果。
+`fen` 表示人民币的分。样例中两笔成交分别为 10.25 元 × 100 股和 10.24 元 × 200 股，合计 3073.00 元，即 307300 分。两笔撤单只增加 `cancels`。
+
+需要运行自动测试时，执行 `ctest --test-dir build --output-on-failure`。测试使用仓库自带的合成数据。换用真实文件时，保留 `tests/smoke/` 和 CMake 中的预期结果。
+
+### 运行真实数据
+
+第一个参数是委托文件，第二个参数是成交撤单文件。每次运行一个标的。把下面两行路径换成实际文件位置即可。
 
 ```sh
-./build/jq_inspect data/order.csv data/trade.csv
-./build/jq_inspect data/order.csv data/trade.csv --trace-orders > build/order_trace.csv
-./build/jq_inspect data/order.csv data/trade.csv --trace-trades > build/trade_trace.csv
+orders=data/order.csv
+trades=data/trade.csv
+./build/jq_inspect "$orders" "$trades"
 ```
 
-- 两份明细都以 `SecurityID,channelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime` 开头，保留各自输入顺序。导入电子表格时将证券代码、序号和时间列设为文本，防止丢失前导零或末位数字。
-- `orders + trades + cancels` 是两份输入的数据行数之和。与快照条数比较可以初步判断输出频率。再按同频道消息记录号抽查两类明细，看对应的 `sno`、`asn`、`caa` 是否逐一匹配。
-- `--trace-orders` 附加方向、规范化后的委托类型、整数分价格和申报股数。`--trace-trades` 附加原单引用、成交或撤单类型、整数分价格、股数及处理本行后的累计成交统计。
-- 默认将汇总写到标准输出。启用明细时，标准输出只写 CSV，汇总改写到标准错误。退出码 0 表示成功，1 表示文件、字段或累计错误，2 表示参数错误。非零退出时丢弃不完整明细。错误信息包含文件、行号和问题字段。
+| 你做了什么 | 接下来执行什么 |
+| --- | --- |
+| 换数据、调整命令行参数 | 直接运行 `./build/jq_inspect` 并传入两个文件路径 |
+| 修改 `.cpp`、`.hpp` 或增加日志 | `cmake --build build --target jq_inspect --parallel`，然后重新运行 |
+| 修改测试代码 | `cmake --build build --parallel`，然后运行 CTest |
+| 修改 `CMakeLists.txt` | 执行构建命令，Make 或 Ninja 会按需重新配置 |
+| 想打断点 | 按第 3 节创建单独的 `build-debug` 目录 |
 
-## 输入格式
+## 2. 直接用 CSV 验证解析结果
+
+沿用上面的 `orders` 和 `trades` 变量。两个选项分别导出委托和成交撤单明细，保持各自输入顺序，无需修改代码。
+
+```sh
+./build/jq_inspect "$orders" "$trades" --trace-orders > build/order_trace.csv
+./build/jq_inspect "$orders" "$trades" --trace-trades > build/trade_trace.csv
+```
+
+先看行数，再按列核对。明细只保留业务字段，并做单位换算，直接比较两个 CSV 文件的字节会看到列序和格式差异。
+
+| 检查项 | 预期关系 |
+| --- | --- |
+| 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
+| 序号与时间 | 同一输入行的 `channelNo`、`ApplSeqNum`、`sequenceNo` 和 `clockAtArrival` 数值应一致。`TransactTime` 和提供的 `SecurityID` 保留原文 |
+| 价格与数量 | `Price=10.2500` 对应 `Price_fen=1025`，`TradePrice` 同样换算。`100.00` 股对应整数 `100` |
+| 委托类型 | `Side`、`OrdType` 与原数据对应，小写 `u` 统一输出为 `U` |
+| 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。仅 `F` 增加累计成交笔数、股数和金额，`4` 保持这三项不变 |
+
+样例第一笔成交自身的 `ApplSeqNum` 是 104，买卖委托号分别是 101 和 103。导出的 `TradePrice_fen` 应为 1025，`TradeQty` 应为 100，`turnover_fen` 应为 102500。用电子表格查看时，把证券代码、序号和时间列设为文本，避免丢失前导零或末位数字。
+
+## 3. 调试
+
+### 定位一条记录
+
+合成样例的第一笔委托来自频道 2011，委托号为 101。下面将明细和日志分别保存，显示表头和第一条记录。
+
+```sh
+./build/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv \
+    --trace-orders > build/sample_orders.csv 2> build/order.log
+head -n 2 build/sample_orders.csv
+cat build/order.log
+```
+
+启用明细时，标准输出只写 CSV，汇总和诊断写入标准错误。成功退出码为 0，读取或校验失败为 1，参数错误为 2。失败时先看日志中的文件名、行号和字段名，丢弃未完整写出的明细。比如日志提示第 17 行有问题，可执行 `sed -n '1p;17p' "$orders"` 同时查看表头和那一行。
+
+### 只打印指定委托的日志
+
+在 [src/csv.cpp](src/csv.cpp) 顶部加上 `#include <iostream>`，在 `Reader::parse()` 的 `return order;` 前临时插入以下代码。使用自己的数据时，替换频道号和委托号。
+
+```cpp
+if (order.channelNo == 2011 && order.ApplSeqNum == 101) {
+    std::cerr << location()
+              << "ApplSeqNum=" << order.ApplSeqNum
+              << " Side=" << static_cast<char>(order.Side)
+              << " Price_fen=" << order.Price
+              << " OrderQty=" << order.OrderQty << '\n';
+}
+```
+
+只需增量编译，然后把日志单独保存。调试完删除临时代码，再增量编译一次。
+
+```sh
+cmake --build build --target jq_inspect --parallel
+./build/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv 2> build/debug.log
+cat build/debug.log
+```
+
+### 用 LLDB 打条件断点
+
+装有 LLDB 时可以直接看变量，无需添加日志。首次调试先创建 Debug 构建，以后修改代码只需重复第二行。
+
+```sh
+cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-debug --target jq_inspect --parallel
+lldb -- ./build-debug/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv
+```
+
+进入 LLDB 后逐行输入。样例会在 `return order;` 处停下，应看到委托号 101 和价格 1025 分。
+
+```text
+breakpoint set -f csv.cpp -p "return order;" -c "order.ApplSeqNum == 101"
+run
+frame variable order.ApplSeqNum order.Price
+continue
+quit
+```
+
+调试成交时，把断点位置改为 `return trade;`，条件改为 `trade.ApplSeqNum == 104`，再查看 `trade.TradePrice` 和 `trade.TradeQty`。
+
+## 4. 输入格式
 
 第一行必须为表头。列名区分大小写、非空且唯一，允许调整列序、添加额外列。每行列数与表头一致。逗号分隔，一行一条记录，支持 LF、CRLF、文件开头的 UTF-8 BOM 和带双引号的字段。引号中的逗号与双写引号按 CSV 规则处理。暂不支持跨行字段。
 
@@ -60,7 +150,9 @@ orders=4 trades=2 cancels=2 volume_shares=300 turnover_fen=307300
 
 参考深交所《[Binary 行情数据接口规范 Ver1.17](https://www.szse.cn/marketServices/technicalservice/interface/P020250328368568358456.pdf)》第 4.5.5、4.5.6、5.1、5.3 节，以及《[新一代交易系统 FAQ](https://www.szse.cn/marketServices/technicalservice/introduce/P020180328467244590967.pdf#page=45)》第三部分第 14 问。
 
-## 核对快照字段
+## 5. 后续 OrderBook 的验证
+
+生成 Snapshot 后，先确认参考文件的输出时机和计量单位，再核对记录数、记录顺序及各字段。若发现差异，定位第一条不一致的快照，回查附近的委托、成交和撤单。最终用相同的二进制布局写出文件，以逐字节一致作为验收标准。
 
 下表是根据缩写提出的候选含义，尚未拿到参考快照验证。核对时先选一段连续竞价，避开集合竞价、停牌和跨时段边界。
 
@@ -76,24 +168,3 @@ orders=4 trades=2 cancels=2 volume_shares=300 turnover_fen=307300
 | `bs1…5` / `as1…5` | 各档可见委托总量 | 找一笔同价格的部分撤单，确认对应价格聚合量减少的数值，区别股数与订单笔数 |
 
 `trade_trace.csv` 的 `trades`、`volume_shares`、`turnover_fen` 可分别与 `nts`、`cvl`、`cto` 比较。核对前要确认输入覆盖当日从开盘起的全部记录，且在同频道内按消息记录号递增。撤单计入 `cancels`，不增加成交笔数、股数或金额。
-
-合成样例的两笔成交有相同的 `TransactTime`，但可用各自的消息记录号区分。
-
-| ApplSeqNum | ExecType | 累计笔数 | 累计股数 | 累计金额（分） |
-| --- | --- | ---: | ---: | ---: |
-| 104 | F | 1 | 100 | 102500 |
-| 105 | F | 2 | 300 | 307300 |
-| 107 | 4 | 2 | 300 | 307300 |
-
-如果参考快照对同一时间的两笔成交分别记录中间和最终状态，说明它能区分这两笔事件。只看到最终状态时，继续核对其他时段的间隔、无成交委托和撤单，区分按时间采样、按委托合并、仅盘口变化时输出等情况。单靠成交统计无法区分其间发生的撤单与挂单。
-
-## 在数据所在机器核对字段
-
-接入真实数据时，先在数据所在机器核对下列事项。
-
-1. 确认两个文件的交易日、证券代码和覆盖时段一致。若混有多个标的，先分别筛选。
-2. 检查逐笔序号的作用范围和频道号，确认委托与成交的序号是否可比较。用一笔已知成交检查买卖委托号能否回查两条原委托，避免把成交消息自身的序号当作委托号。
-3. 核对买卖方向、各种委托类型和成交撤单代码。查明撤单是否出现在成交文件中，撤销量是本次变化量还是原单总量。遇到未识别的类型会报错，按提示定位原始行核实。
-4. 核对价格单位和数量单位。将元或带缩放倍数的价格精确换算为整数分，将手换算为股。价格无法精确表示到分时先确认精度约定。
-5. 确认时间来自交易所还是接收端，核对时区、日期、精度与前导零。若精度高于毫秒，保留原始时间并记录转换规则。
-6. 执行 `./build/jq_inspect order.csv trade.csv`，对照原始统计检查笔数、股数和金额。成交金额按每笔成交价乘成交股数累加，单位为分。

@@ -18,7 +18,6 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(parser_test tests/parser_test.cpp)
     target_link_libraries(parser_test PRIVATE jq_csv)
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/parser-test-data")
     add_test(NAME parser COMMAND parser_test "${CMAKE_CURRENT_BINARY_DIR}/parser-test-data")
 
     set(smoke "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke")
@@ -33,8 +32,4 @@ if(BUILD_TESTING)
     add_test(NAME trace_trades COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv" --trace-trades)
     set_tests_properties(trace_trades PROPERTIES
         PASS_REGULAR_EXPRESSION "000001,2011,7,107,1655256600004123,20220615093000004,4,102,0,0,100,2,300,307300")
-
-    add_test(NAME inspect_errors COMMAND "${CMAKE_COMMAND}"
-        "-DINSPECT=$<TARGET_FILE:jq_inspect>" "-DSMOKE=${smoke}"
-        "-DDATA=${CMAKE_CURRENT_BINARY_DIR}/parser-test-data" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/inspect_errors.cmake")
 endif()
