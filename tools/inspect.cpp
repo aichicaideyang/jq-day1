@@ -1,4 +1,4 @@
-#include "csv.hpp"
+#include "jq/csv.hpp"
 
 #include <cstdint>
 #include <iostream>
@@ -37,16 +37,6 @@ void apply(const jq::Trade& trade, Totals& totals) {
     totals.turnover_e4 += trade.TradePrice * trade.TradeQty;
 }
 
-void write_yuan(std::ostream& output, std::int64_t amount_e4) {
-    constexpr auto units_per_cent = jq::price_units_per_yuan / 100;
-    auto cents = amount_e4 / units_per_cent;
-    if (amount_e4 % units_per_cent >= units_per_cent / 2) ++cents;
-    const auto fraction = cents % 100;
-    output << cents / 100 << '.';
-    if (fraction < 10) output << '0';
-    output << fraction;
-}
-
 // Preserve the two clocks and both sequence numbers for snapshot comparisons.
 void trace_metadata(const auto& row) {
     std::cout << row.SecurityID << ',' << row.ChannelNo << ',' << row.sequenceNo << ','
@@ -82,7 +72,7 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                               << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ','
                               << trade.TradePrice << ',' << trade.TradeQty << ','
                               << totals.trades << ',' << totals.volume << ',';
-                    write_yuan(std::cout, totals.turnover_e4);
+                    jq::write_yuan(std::cout, totals.turnover_e4);
                     std::cout << '\n';
                 }
             }
@@ -99,7 +89,7 @@ int main(int argc, char** argv) {
     if (argc == 4 && std::string_view(argv[3]) == "--trace-orders") trace = Trace::Orders;
     if (argc == 4 && std::string_view(argv[3]) == "--trace-trades") trace = Trace::Trades;
     if (argc != 3 && trace == Trace::None) {
-        std::cerr << "usage: jq_inspect ORDER.csv TRADE.csv [--trace-orders|--trace-trades]\n";
+        std::cerr << "usage: inspect ORDER.csv TRADE.csv [--trace-orders|--trace-trades]\n";
         return 2;
     }
     try {
@@ -122,11 +112,11 @@ int main(int argc, char** argv) {
         summary << "orders=" << totals.orders << " trades=" << totals.trades
                 << " cancels=" << totals.cancels << " volume_shares=" << totals.volume
                 << " turnover_yuan=";
-        write_yuan(summary, totals.turnover_e4);
+        jq::write_yuan(summary, totals.turnover_e4);
         summary << '\n';
         if (!summary.flush()) throw std::runtime_error("summary write error");
     } catch (const std::exception& error) {
-        std::cerr << "jq_inspect: " << error.what() << '\n';
+        std::cerr << "inspect: " << error.what() << '\n';
         return 1;
     }
 }

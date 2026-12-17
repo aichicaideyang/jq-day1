@@ -1,9 +1,10 @@
-#include "csv.hpp"
+#include "jq/csv.hpp"
 
 #include <charconv>
 #include <stdexcept>
 #include <system_error>
 #include <unordered_map>
+#include <utility>
 
 namespace jq {
 namespace {
@@ -217,6 +218,29 @@ std::optional<Event> Reader::next() {
     } catch (const std::invalid_argument& error) {
         throw std::invalid_argument(location() + error.what());
     }
+}
+
+EventReader::EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades)
+    : orders_(orders, Input::Orders), trades_(trades, Input::Trades),
+      order_(orders_.next()), trade_(trades_.next()) {}
+
+std::optional<Event> EventReader::next() {
+    if (!order_ && !trade_) return std::nullopt;
+    if (!trade_ || (order_ && std::get<Order>(*order_).clockAtArrival <
+                              std::get<Trade>(*trade_).clockAtArrival)) {
+        return std::exchange(order_, orders_.next());
+    }
+    return std::exchange(trade_, trades_.next());
+}
+
+void write_yuan(std::ostream& output, std::int64_t amount_e4) {
+    constexpr auto units_per_cent = price_units_per_yuan / 100;
+    auto cents = amount_e4 / units_per_cent;
+    if (amount_e4 % units_per_cent >= units_per_cent / 2) ++cents;
+    const auto fraction = cents % 100;
+    output << cents / 100 << '.';
+    if (fraction < 10) output << '0';
+    output << fraction;
 }
 
 } // namespace jq

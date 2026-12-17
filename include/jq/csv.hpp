@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,5 +47,20 @@ private:
     void read_header();
     Event parse() const;
 };
+
+// Single security, both files already in clockAtArrival order.
+class EventReader {
+public:
+    EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades);
+    std::optional<Event> next();
+
+private:
+    Reader orders_;
+    Reader trades_;
+    std::optional<Event> order_;
+    std::optional<Event> trade_;
+};
+
+void write_yuan(std::ostream& output, std::int64_t amount_e4);
 
 } // namespace jq

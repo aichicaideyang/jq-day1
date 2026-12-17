@@ -1,35 +1,45 @@
-# Day 1 · 深市逐笔 CSV 读取与检查
+# OBR · 深市主板逐笔订单簿重建
 
-`jq_inspect` 读取同一天、同一标的的 Order 和 Trade 两个 CSV，分别输出解析明细和成交统计。**Day 1 用原始 CSV 校验解析结果。** 后续 OrderBook 以参考 Snapshot 为准，核对盘口、成交统计和最终的二进制输出。当前程序不撮合，也不生成快照。
+`inspect` 检查原始 CSV，`reconstruct` 从同一天、同一标的的委托和成交撤单 CSV 重建五档快照。连续竞价主动撮合，每笔预测成交都与真实 Trade 核对。最终验收要求输出与参考 CSV 逐字节一致。
+
+当前版本用于深市主板普通交易日。市价单暂按对手方最优处理，详见第 5 节。创业板历史价格笼子的冻结和解冻尚未实现。
 
 ## 1. 编译和运行
 
-需要 CMake 3.20 或更新版本和支持 C++20 的编译器。以下命令都从 `jq-day1` 根目录执行，适用于 Linux 和 macOS 上的 Make 或 Ninja 构建。把 `orders` 和 `trades` 路径替换为同一天、同一标的的委托 CSV 和成交撤单 CSV。
+需要 CMake 3.20+ 和支持 C++20 的编译器。对比脚本使用 Python 3.9+ 标准库。以下命令从项目根目录执行，适用于 Linux 和 macOS。输入应包含开盘集合竞价，两个文件内部均已按 `clockAtArrival` 升序排列，假设到达时间唯一。参考文件只供对比使用。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 orders=data/order.csv
 trades=data/trade.csv
-./build/jq_inspect "$orders" "$trades"
+reference=data/snapshot.csv
+output=build/snapshot.csv
+
+./build/inspect "$orders" "$trades"
+./build/reconstruct "$orders" "$trades" "$output" &&
+    python3 tools/compare_snapshot.py "$reference" "$output" &&
+    cmp "$reference" "$output"
 ```
 
-汇总中的 `orders`、`trades`、`cancels` 分别统计委托、成交和撤单记录。`volume_shares` 以股计，`turnover_yuan` 以元计。
+输出路径会被覆盖，请与参考文件分开。`reconstruct` 在第一处撮合错误停止，返回非零退出码，已输出的快照只用于定位问题。上述命令用 `&&` 避免继续比对不完整的输出。
+
+`inspect` 汇总中的 `orders`、`trades`、`cancels` 分别统计委托、成交和撤单记录。`reconstruct` 输出总事件数 `events` 和快照行数 `snapshots`。两者的 `trades`、`volume_shares`（股）和 `turnover_yuan`（元）均为全天值，应相同。最后一行快照不含收盘集合竞价的成交，所以可能小于全天汇总。
 
 | 你做了什么 | 接下来执行什么 |
 | --- | --- |
-| 换数据、调整命令行参数 | 直接运行 `./build/jq_inspect` 并传入两个文件路径 |
-| 修改 `.cpp`、`.hpp` 或增加日志 | `cmake --build build --target jq_inspect --parallel`，然后重新运行 |
+| 换数据、调整命令行参数 | 直接运行相应的可执行程序，传入新的文件路径 |
+| 修改 `.cpp`、`.hpp` 或增加日志 | `cmake --build build --parallel`，然后重新运行 |
 | 修改 `CMakeLists.txt` | 执行构建命令，Make 或 Ninja 会按需重新配置 |
 | 想打断点 | 按第 3 节创建单独的 `build-debug` 目录 |
 
-## 2. 直接用 CSV 验证解析结果
+## 2. 用原始 CSV 验证解析结果
 
-沿用上面的 `orders` 和 `trades` 变量，先导出明细，再用 Python 3 对照原始文件。两个脚本只用标准库，以 UTF-8 读取 CSV。
+沿用上面的 `orders` 和 `trades` 变量，先导出明细，再用 Python 3 对照原始文件。脚本只用标准库，以 UTF-8 读取 CSV。
 
 ```sh
-./build/jq_inspect "$orders" "$trades" --trace-orders > build/order_trace.csv
-./build/jq_inspect "$orders" "$trades" --trace-trades > build/trade_trace.csv
+./build/inspect "$orders" "$trades" --trace-orders > build/order_trace.csv
+./build/inspect "$orders" "$trades" --trace-trades > build/trade_trace.csv
 python3 tools/compare_order.py "$orders" build/order_trace.csv
 python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 ```
@@ -48,12 +58,40 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 
 ## 3. 调试
 
+### 定位首处撮合差异
+
+```sh
+./build/reconstruct "$orders" "$trades" "$output" 2>build/reconstruct.log
+cat build/reconstruct.log
+tail -n 3 "$output"
+```
+
+1. 用日志里的 `ApplSeqNum`、`clockAtArrival` 找到触发错误的消息。若报 `unknown order`，先按买卖委托引用回查原单，确认文件包含开盘集合竞价以及撤单前的委托记录。
+2. 若报 `trade mismatch`，对比 `expected` 和 `actual` 的买卖委托号、原始价格和股数。若有预测成交，还会打印主动委托的编号和到达时间。盘口日志按最优价向外列出最多五档，价格以万分之一元计。
+3. 若显示 `expected none`，检查实际成交引用的主动单类型，特别留意一笔市价单跨多个价位成交的情况。若文件结束时仍有 `unconfirmed` 记录，先查第一笔待确认成交的两侧委托和原始 Trade。
+
+在 [撮合代码](src/matching_engine.cpp) 的 `MatchingEngine::confirm_fill` 里设置条件断点，可以查看当前成交回报和待核对的预测成交。将 `105` 换成出错的成交消息编号。
+
+```sh
+cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-debug --target reconstruct --parallel
+lldb -- ./build-debug/reconstruct "$orders" "$trades" build-debug/snapshot.csv
+```
+
+```text
+breakpoint set -n jq::MatchingEngine::confirm_fill -c 'trade.ApplSeqNum == 105'
+run
+frame variable trade
+frame variable this->pending_fills_
+continue
+```
+
 ### 定位一条记录
 
 将委托明细和日志分别保存，查看表头、第一条记录及汇总。
 
 ```sh
-./build/jq_inspect "$orders" "$trades" --trace-orders > build/debug_orders.csv 2> build/order.log
+./build/inspect "$orders" "$trades" --trace-orders > build/debug_orders.csv 2> build/order.log
 head -n 2 build/debug_orders.csv
 cat build/order.log
 ```
@@ -77,8 +115,8 @@ if (order.ChannelNo == 2011 && order.ApplSeqNum == 101) {
 只需增量编译，然后把日志单独保存。调试完删除临时代码，再增量编译一次。
 
 ```sh
-cmake --build build --target jq_inspect --parallel
-./build/jq_inspect "$orders" "$trades" 2> build/debug.log
+cmake --build build --target inspect --parallel
+./build/inspect "$orders" "$trades" 2> build/debug.log
 cat build/debug.log
 ```
 
@@ -88,8 +126,8 @@ cat build/debug.log
 
 ```sh
 cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
-cmake --build build-debug --target jq_inspect --parallel
-lldb -- ./build-debug/jq_inspect "$orders" "$trades"
+cmake --build build-debug --target inspect --parallel
+lldb -- ./build-debug/inspect "$orders" "$trades"
 ```
 
 进入 LLDB 后逐行输入，把条件里的 `101` 换成目标委托号。命中断点后查看该笔委托的编号和价格。
@@ -116,7 +154,7 @@ quit
 | --- | --- | --- | --- |
 | 源序号 | `sequenceNo` | `sequenceNo` | 保留源序号，两表的编号范围待核对 |
 | 到达时间 | `clockAtArrival` | `clockAtArrival` | 保留非负整数值，暂按微秒解释 |
-| 交易所时间 | `TransactTime` | `TransactTime` | 必填，按 `uint64_t` 读取并导出 |
+| 交易所时间 | `TransactTime` | `TransactTime` | 日内时间 `HHMMSSmmm`，按 `uint64_t` 原样读取并导出 |
 | 证券代码 | `SecurityID` | `SecurityID` | `uint32_t`，两份文件的所有记录使用同一证券代码 |
 | 消息记录号 | `ApplSeqNum` | `ApplSeqNum` | 两表均为本条消息的正整数记录号。委托表上同时作为委托号 |
 | 原委托引用 | — | `BidApplSeqNum`、`OfferApplSeqNum` | 成交时两侧均为正数，撤单时仅被撤一侧为正数，另一侧填 0 |
@@ -126,9 +164,9 @@ quit
 | 数量 | `OrderQty` | `TradeQty` | 暂按股读取，100 和 100.00 均为 100 股，非整股报错 |
 | 频道 | `ChannelNo` | `ChannelNo` | 必填，32 位无符号整数 |
 
-以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。假设一笔成交的 `sequenceNo=4`、`ApplSeqNum=104`，买卖委托分别是 101 和 103。同频道归并看 104，查原单用 101 和 103。
+以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。后续回放按 `clockAtArrival` 决定两份 CSV 的读取先后。假设一笔成交的 `ApplSeqNum=104`，买卖委托分别是 101 和 103，查原单用 101 和 103。
 
-Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示 15.03 元。参考快照的价格以元表示。当前 `TransactTime` 按纯数字输入处理，例如 `20220615093000000` 或 `93000123`。
+Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示 15.03 元。参考快照的价格以元表示。`TransactTime` 只含时、分、秒和毫秒，省略前导零。例如 `93001123` 表示 `09:30:01.123`。
 
 字段位宽按输入范围和计算范围选取。`SecurityID` 和 `ChannelNo` 是非负标识，32 位足够。`sequenceNo`、`ApplSeqNum` 及两侧委托引用用 `uint64_t` 容纳大序号。`TransactTime` 用 `uint64_t` 存储数字编码。`clockAtArrival` 用 `int64_t`，便于表示带符号的时间差。价格、数量和成交额内部用 `int64_t` 定点或整数表示，支持计算差值以及累计较大的股数和金额。
 
@@ -136,21 +174,92 @@ Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示
 
 参考深交所《[Binary 行情数据接口规范 Ver1.17](https://www.szse.cn/marketServices/technicalservice/interface/P020250328368568358456.pdf)》第 4.5.5、4.5.6、5.1、5.3 节，以及《[新一代交易系统 FAQ](https://www.szse.cn/marketServices/technicalservice/introduce/P020180328467244590967.pdf#page=45)》第三部分第 14 问。
 
-## 5. 后续 OrderBook 的验证
+## 5. 逐行验证 Snapshot
 
-生成 Snapshot 后，先确认参考文件的输出时机和计量单位，再核对记录数、记录顺序及各字段。若发现差异，定位第一条不一致的快照，回查附近的委托、成交和撤单。最终用相同的二进制布局写出文件，以逐字节一致作为验收标准。
+参考 Snapshot 和重建结果都是 CSV 文件。已确认表头共 30 列，按以下顺序输出。
 
-下表是根据缩写提出的候选含义，尚未拿到参考快照验证。核对时先选一段连续竞价，避开集合竞价、停牌和跨时段边界。
+```csv
+caa,secid,sno,asn,tst,nts,cvl,cto,lpr,opx,bp1,bp2,bp3,bp4,bp5,ap1,ap2,ap3,ap4,ap5,bs1,bs2,bs3,bs4,bs5,as1,as2,as3,as4,as5
+```
 
-| 快照列 | 候选含义 | 现场验证方法 |
+`compare_snapshot.py` 检查表头，按严格递增的 `caa` 流式对齐。输出缺行、多行、每个字段的差异次数，并报告首处差异的行号和事件编号。对齐行的字段按文本比较，`15.1` 和 `15.10` 会被判为不同。退出码为 0 表示字段相同，1 表示有差异，2 表示输入错误。最后用 `cmp` 检查编码、引号、换行等字节差异。生成文件用逗号分隔、无 BOM、LF 结尾。
+
+```sh
+python3 tools/compare_snapshot.py "$reference" "$output"
+cmp "$reference" "$output"
+```
+
+没有输出且退出码为 0 表示两个文件逐字节一致。退出码为 1 表示内容不同，先检查首处差异所在行的格式和字段值，再按 `caa` 回查对应的委托、成交或撤单。退出码大于 1 时检查文件路径和读取权限。
+
+第一版将触发快照的 Order 或 Trade 的五个字段原样写入 `caa`、`secid`、`sno`、`asn` 和 `tst`。已确认 `caa` 的来源，以及 `tst` 和 `TransactTime` 都采用 `HHMMSSmmm` 格式。验证时按 `caa` 对齐连续竞价期间的消息，分别抽取委托、成交和撤单，逐项核对其余四个值。
+
+| 快照列 | 第一版取值 | 现场验证方法 |
 | --- | --- | --- |
 | `caa` | 触发该快照的 Order 或 Trade 的 `clockAtArrival` | 核对同一条触发消息的时间值 |
-| `secid` | 证券标识 | 换标的核对内部编号和市场前缀 |
-| `sno` / `asn` | `sequenceNo` / 消息自身的 `ApplSeqNum` | 选两个序号明显不同的成交、撤单和新增委托。检查是否指向同一条输入，或为快照单独编号 |
-| `tst` | `TransactTime` 或快照采样时间 | 检查同毫秒多笔成交和无成交的时段，比较是否落在固定时间间隔 |
+| `secid` | `SecurityID` | 用三个标的分别核对证券代码 |
+| `sno` | `sequenceNo` | 选取 `sequenceNo` 和 `ApplSeqNum` 不同的消息核对 |
+| `asn` | 触发消息自身的 `ApplSeqNum` | 成交和撤单取 Trade 自身的编号，留意它与买卖委托引用的区别 |
+| `tst` | `TransactTime` | 按原始整数逐行核对，例如 `93001123` 表示 09:30:01.123 |
 | `nts` / `cvl` / `cto` | 当日累计成交笔数、成交量、成交额 | 区间内只有一笔成交时，增量应为 1、成交量、成交价乘成交量。只撤单时均不变。先统一单位 |
 | `lpr` / `opx` | 最新成交价 / 开盘价 | 首笔成交后再找一次换价成交，前者跟随最新成交，后者保持首笔成交价。另查未开盘时的填充值 |
 | `bp1…5` / `ap1…5` | 买卖五档价格 | 非空档买价递减、卖价递增，1 档最优 |
 | `bs1…5` / `as1…5` | 各档可见委托总量 | 找一笔同价格的部分撤单，确认对应价格聚合量减少的数值，区别股数与订单笔数 |
 
-按同一事件边界对照 `trade_trace.csv` 和快照的 `nts`、`cvl`、`cto`。两边的成交额都以元表示。若快照从连续竞价开始且首行已有成交累计，核对时需要把开盘集合竞价的成交计入。
+买卖两侧分别取最优的五个可见价位。不足五档时，空缺档位的价格和数量均填 0，CSV 中价格写作 `0.00`，数量写作 `0`。例如卖盘只有三档时，`ap4`、`ap5` 为 `0.00`，`as4`、`as5` 为 `0`。
+
+### 开盘时的成交统计与价格
+
+从开盘集合竞价开始处理真实成交（`ExecType=F`）。当日首笔成交价写入 `opx`，此后保持不变。每笔成交都用 `TradePrice` 更新 `lpr`，并累计 `nts`、`cvl`、`cto`。09:30 开始输出快照时保留这些值。核对首行时，按同一事件边界对照 `trade_trace.csv`，成交额统一用元。
+
+第一版不增加 `--prev-close` 参数。创业板价格笼子的基准价依次取对手方最优价、本方最优价、当日最新成交价。若两侧均无报价且当日尚无成交，则需要昨收价。遇到这种情况再补充昨收价输入。
+
+### 回放顺序与交易阶段
+
+- 保留各 CSV 的行序，每次先处理当前两行中 `clockAtArrival` 较早的事件。输出 Snapshot 时，将该事件的 `clockAtArrival` 原样写入 `caa`。
+- 用每条事件的 `TransactTime` 判断交易阶段。开盘和收盘集合竞价按真实 Trade 更新订单簿和成交统计，不输出快照。连续竞价期间主动撮合，第一版每处理完一条 Order 或 Trade 就输出一条快照。
+
+[is_continuous](include/jq/matching_engine.hpp) 使用两个左闭右开区间 `[09:30, 11:30)` 和 `[13:00, 14:57)`。例如一笔委托的交易所时间为 `145659999`（14:56:59.999），到达时间为 `14:57:00.001`，仍按连续竞价处理并输出快照。午休保留订单簿及累计值。
+
+### 连续竞价市价单的暂定处理方式
+
+默认将 `OrderType=1` 按**对手方最优价格申报**处理。逐笔行情无法单凭这个编码区分市价子类型。`inspect` 仍保留原始类型和价格。
+
+- 委托到达时取一次对手方最优价，买单取卖一，卖单取买一。对手方无报价时整笔撤销，不入簿。
+- 只在该价格撮合。剩余数量按原取价挂在本方，保留原委托的 `ApplSeqNum`，不继续扫下一档。
+- `OrderType=U` 取本方最优价，本方无报价时不入簿。当前不单独跟踪无报价时的自动撤销，若后续收到此类撤单回报，会在 `unknown order` 处停止。
+- 收到真实成交回报后核对撮合并更新成交统计。已撮合的数量不重复扣减。
+
+验证时可选一笔数量大于卖一挂量的市价买单。例如卖一 15.03 元有 300 股，卖二 15.04 元有 500 股，买入 500 股。按上述假设，应成交 300 股，剩余 200 股挂在买一 15.03 元。用委托的 `clockAtArrival` 找到对应的 Snapshot，再按委托号检查后续成交和撤单，确认剩余量的去向。
+
+### 市价单跨档的对照实验
+
+如果同一笔 `OrderType=1` 在真实 Trade 中以多个价格成交，可以用另一个输出文件重跑。
+
+```sh
+./build/reconstruct "$orders" "$trades" build/sweep.csv --market-sweep &&
+    python3 tools/compare_snapshot.py "$reference" build/sweep.csv &&
+    cmp "$reference" build/sweep.csv
+```
+
+`--market-sweep` 假设所有市价单都依次吃掉对手方可见价位，直至全部成交。该选项不限制档数。若对手方流动性不足，程序停止并报告剩余股数，不推测如何撤销或挂单。两种模式都在委托到达时预测成交，逐笔核对后续 Trade。程序不会根据真实成交自动切换模式。
+
+### 连续竞价撮合结果核对
+
+本地撮合时，按成交顺序逐笔记录买卖委托号、成交价和成交量。每收到一条 `ExecType=F` 的 Trade，就与下一笔预测成交核对。核对通过后更新成交统计，不再扣减盘口数量。集合竞价直接使用真实成交恢复订单簿，不做这项核对。
+
+例如一笔买单与两笔卖单分别成交 300 股和 200 股，应依次核对两条 Trade。第一条回报只需匹配第一笔预测的 300 股，无需与整笔买单的 500 股比较。
+
+发现首处差异时立即停止回放，打印触发事件的 `clockAtArrival` 和 `ApplSeqNum`、相关委托、预测成交、实际成交和当前买卖五档。连续竞价出现没有对应预测的成交，或回放结束仍有预测成交未获确认，也按差异报告。
+
+## 6. 公开样本验证的范围
+
+采用 2026-07-24 的深市主板[委托及撤单](https://huggingface.co/datasets/phields/a-share-l2-market-depth/tree/a4e9d04144f152f49ce77f75b40d099cb89bb7de)和[成交](https://huggingface.co/datasets/phields/a-share-l2-trades/tree/3495da9917aecd97531b7badf2c6bae423015dcb)。六只股票的原始样本均存在找不到原委托的撤单或成交，直接回放会停止。为单独检查撮合，测试时剔除了缺失委托以及与它们直接或间接成交的所有订单及关联回报。保留记录的价格、数量和委托号不变。公开源没有真实到达时间，测试按原消息编号顺序构造了 `clockAtArrival` 和 `sequenceNo`。
+
+对照程序用真实成交的买卖委托号，将已知成交量回填到主动委托事件，独立推算五档。C++ 引擎按价格和 FIFO 自行撮合。逐行对照 30 列后再执行 `cmp`，结果如下。
+
+| 市价单处理 | 引用完整的子集 | 与独立推算结果逐字节相同的快照行数 |
+| --- | --- | ---: |
+| 默认对手方最优 | 000068、000069、000159、000563 通过，000166、000421 在跨档成交处停止 | 134,955 |
+| `--market-sweep` | 六个子集均通过 | 257,400 |
+
+例如 000421 的一笔 600 股市价买单，先在 5.25 元成交 100 股，再在 5.26 元成交 500 股。默认模式只预测第一档，第二档的真实回报会触发 `trade mismatch`。这个实验能检验撮合和统计逻辑。完整交易日的委托覆盖、真实到达顺序、快照触发规则和字节格式仍需在目标数据机上用第 1 节命令验收。
