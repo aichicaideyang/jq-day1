@@ -28,7 +28,7 @@ if(BUILD_TESTING)
     add_test(NAME trace_orders COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv" --trace-orders)
     set(trace_metadata "SecurityID,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime")
     set_tests_properties(trace_orders PROPERTIES
-        PASS_REGULAR_EXPRESSION "${trace_metadata},Side,OrdType,Price,OrderQty\n1,2011,1,101,1655256600000123,20220615093000000,1,2,102500,100")
+        PASS_REGULAR_EXPRESSION "${trace_metadata},Side,OrderType,Price,OrderQty\n1,2011,1,101,1655256600000123,20220615093000000,1,2,102500,100")
 
     add_test(NAME trace_trades COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv" --trace-trades)
     set_tests_properties(trace_trades PROPERTIES

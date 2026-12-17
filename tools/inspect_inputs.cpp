@@ -69,7 +69,7 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 if (trace == Trace::Orders) {
                     trace_metadata(*order);
                     std::cout << static_cast<char>(order->Side) << ','
-                              << static_cast<char>(order->OrdType) << ',' << order->Price << ','
+                              << static_cast<char>(order->OrderType) << ',' << order->Price << ','
                               << order->OrderQty << '\n';
                 }
             } else {
@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
         if (trace != Trace::None) {
             std::cout << "SecurityID,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
             if (trace == Trace::Orders) {
-                std::cout << "Side,OrdType,Price,OrderQty\n";
+                std::cout << "Side,OrderType,Price,OrderQty\n";
             } else {
                 std::cout << "ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice,TradeQty,nts,cvl,cto\n";
             }

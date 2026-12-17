@@ -42,12 +42,12 @@ void orders(const Path& path) {
     check(limit.sequenceNo == 42 && limit.ChannelNo == 2011 &&
           limit.clockAtArrival == 1655256600123456LL && limit.TransactTime == 93000120ULL &&
           limit.SecurityID == 1U, "incorrect numeric order metadata");
-    check(limit.Side == Side::Buy && limit.OrdType == OrderType::Limit && limit.ApplSeqNum == 401 &&
+    check(limit.Side == Side::Buy && limit.OrderType == OrderType::Limit && limit.ApplSeqNum == 401 &&
           limit.Price == 102500 && limit.OrderQty == 100, "incorrect order ID, side, price or quantity");
     check(market.clockAtArrival == 1655256600123457LL && market.Side == Side::Sell &&
-          market.OrdType == OrderType::Market, "incorrect market order or lost microsecond");
-    check(std::get<Order>(reader.next().value()).OrdType == OrderType::OwnBest, "uppercase U");
-    check(std::get<Order>(reader.next().value()).OrdType == OrderType::OwnBest, "lowercase u");
+          market.OrderType == OrderType::Market, "incorrect market order or lost microsecond");
+    check(std::get<Order>(reader.next().value()).OrderType == OrderType::OwnBest, "uppercase U");
+    check(std::get<Order>(reader.next().value()).OrderType == OrderType::OwnBest, "lowercase u");
     check(!reader.next(), "expected EOF after four orders");
 }
 
@@ -76,7 +76,7 @@ void trades(const Path& path) {
 }
 
 void quoted_fields(const Path& path) {
-    write_csv(path, "\"sequenceNo\",clockAtArrival,unused,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,SecurityID,extra\r\n"
+    write_csv(path, "\"sequenceNo\",clockAtArrival,unused,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrderType,SecurityID,extra\r\n"
                     "7,1655256600123456,\"other, \"\"metadata\"\"\",2011,301,\"93000123\",1,\"102500\",100,2,1,\r\n");
     Reader reader(path, Input::Orders);
     const auto row = std::get<Order>(reader.next().value());
@@ -86,7 +86,7 @@ void quoted_fields(const Path& path) {
 
 void precision(const Path& path) {
     // Preserve integer values beyond floating-point precision and all four price digits.
-    write_csv(path, "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,SecurityID,Extra\n"
+    write_csv(path, "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrderType,SecurityID,Extra\n"
                     "9007199254740993,9999999999999999,0,9007199254740995,93000123,1,107,1.00,2,300001,ignored\n"
                     "9007199254740994,999999999999999,0,9007199254740996,93000123,1,107,1,2,300001,ignored\n"
                     "9007199254740995,99999999999999999,0,9007199254740997,93000123,1,9223372036854775807,1,2,300001,ignored\n");
@@ -135,7 +135,7 @@ void rejects(const Path& path, Input kind, const std::string& text,
 
 void malformed_csv(const Path& path) {
     const std::string header =
-        "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,OrdType,Price,OrderQty,SecurityID";
+        "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,OrderType,Price,OrderQty,SecurityID";
     const std::string row = "7,1655256600123456,2011,103,93000120,1,2,102500,100,1";
     rejects(path, Input::Orders, "", 1, "header");
     rejects(path, Input::Orders, header + ",Side\n", 1, "header");
@@ -177,7 +177,7 @@ void malformed_fields(const Path& path) {
                       {"ChannelNo", "2011"}, {"ApplSeqNum", "103"},
                       {"TransactTime", "20220615093000120"}, {"SecurityID", "1"}};
         if (input == Input::Orders) {
-            fields.insert(fields.end(), {{"Side", "1"}, {"OrdType", "2"},
+            fields.insert(fields.end(), {{"Side", "1"}, {"OrderType", "2"},
                                          {"Price", "102500"}, {"OrderQty", "100"}});
         } else {
             fields.insert(fields.end(), {{"ExecType", "F"}, {"TradePrice", "102500"}, {"TradeQty", "100"},
@@ -224,7 +224,7 @@ void malformed_fields(const Path& path) {
         bad(qty, "-100");
         if (input == Input::Orders) {
             bad("Side", "3");
-            bad("OrdType", "X");
+            bad("OrderType", "X");
         } else {
             bad("ExecType", "X");
             bad("BidApplSeqNum", "0");

@@ -60,7 +60,7 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 | 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
 | 证券、频道、序号与时间 | 同一输入行的 `SecurityID`、`ChannelNo`、`ApplSeqNum`、`sequenceNo`、`clockAtArrival` 和 `TransactTime` 应一致 |
 | 价格与数量 | `Price` 和 `TradePrice` 使用 N13(4) 整数，脚本直接比较文本。源值 `150300` 导出为 `150300`，撤单源值 `0` 导出为 `0`。`100.00` 股对应整数 `100` |
-| 委托类型 | `Side`、`OrdType` 与原数据对应，原始 `OrderType` 也与导出的 `OrdType` 比较。小写 `u` 统一输出为 `U` |
+| 委托类型 | `Side`、`OrderType` 与原数据对应。小写 `u` 统一输出为 `U` |
 | 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。Trade 明细附带 `nts`（累计成交笔数）、`cvl`（累计成交股数）和 `cto`（累计成交额，单位元），仅 `F` 增加这三项 |
 
 `cto` 以元输出，累计金额在展示时四舍五入到两位小数。样例第一笔成交的 `ApplSeqNum` 是 104，`TradePrice` 为 `102500`，`TradeQty` 为 `100`，`cto` 为 `1025.00`。用电子表格查看时，把长序号和时间列设为文本，避免丢失末位数字。
@@ -140,7 +140,7 @@ quit
 | 证券代码 | `SecurityID` | `SecurityID` | `uint32_t`，两份文件的所有记录使用同一证券代码 |
 | 消息记录号 | `ApplSeqNum` | `ApplSeqNum` | 两表均为本条消息的正整数记录号。委托表上同时作为委托号 |
 | 原委托引用 | — | `BidApplSeqNum`、`OfferApplSeqNum` | 成交时两侧均为正数，撤单时仅被撤一侧为正数，另一侧填 0 |
-| 类型 | `OrdType`，兼容 `OrderType` | `ExecType` | 委托 1 市价、2 限价、U 本方最优，兼容小写 u。成交 F，撤销 4 |
+| 类型 | `OrderType` | `ExecType` | 委托 1 市价、2 限价、U 本方最优，兼容小写 u。成交 F，撤销 4 |
 | 方向 | `Side` | 由委托引用确定 | 1 买，2 卖 |
 | 价格 | `Price` | `TradePrice` | 按 N13(4) 原始整数读取，单位为万分之一元。撤单的价格不参与成交额累计 |
 | 数量 | `OrderQty` | `TradeQty` | 暂按股读取，100 和 100.00 均为 100 股，非整股报错 |

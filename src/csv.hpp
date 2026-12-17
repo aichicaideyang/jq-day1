@@ -37,7 +37,7 @@ private:
     };
     struct Columns {
         Column sequenceNo, clockAtArrival, ChannelNo, TransactTime, SecurityID, ApplSeqNum;
-        Column Side, OrdType, Price, OrderQty;
+        Column Side, OrderType, Price, OrderQty;
         Column ExecType, BidApplSeqNum, OfferApplSeqNum, TradePrice, TradeQty;
     } columns_;
 

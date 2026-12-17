@@ -27,7 +27,7 @@ def equivalent(field, original, exported):
         return True
     if field in NUMERIC_FIELDS:
         return number(original) == number(exported)
-    if field in {"OrdType", "OrderType"}:
+    if field == "OrderType":
         return original.upper() == exported.upper()
     return False
 
@@ -39,8 +39,6 @@ def columns(reader, path):
     indices = {name: index for index, name in enumerate(header)}
     if len(indices) != len(header):
         raise ValueError(f"{path}: duplicate header field")
-    if "OrdType" not in indices and "OrderType" in indices:
-        return {"OrdType" if name == "OrderType" else name: index for name, index in indices.items()}
     return indices
 
 

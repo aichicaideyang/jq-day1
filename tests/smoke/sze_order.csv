@@ -1,4 +1,4 @@
-sequenceNo,clockAtArrival,SecurityID,Side,ApplSeqNum,Price,OrderQty,ChannelNo,OrdType,TransactTime
+sequenceNo,clockAtArrival,SecurityID,Side,ApplSeqNum,Price,OrderQty,ChannelNo,OrderType,TransactTime
 1,1655256600000123,1,1,101,102500,100.00,2011,2,20220615093000000
 2,1655256600001123,1,1,102,102400,300,2011,2,20220615093000001
 3,1655256600002123,1,2,103,102400,300,2011,2,20220615093000002

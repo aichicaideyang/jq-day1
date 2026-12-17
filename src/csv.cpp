@@ -144,8 +144,7 @@ void Reader::read_header() {
 
     if (input_ == Input::Orders) {
         c.Side = required("Side");
-        const bool alias = !headings.contains("OrdType") && headings.contains("OrderType");
-        c.OrdType = required(alias ? "OrderType" : "OrdType");
+        c.OrderType = required("OrderType");
         c.Price = required("Price");
         c.OrderQty = required("OrderQty");
     } else {
@@ -178,10 +177,10 @@ Event Reader::parse() const {
         Order order;
         metadata(order);
         order.Side = parse_side(field(c.Side));
-        order.OrdType = parse_order_type(field(c.OrdType), c.OrdType.name);
+        order.OrderType = parse_order_type(field(c.OrderType), c.OrderType.name);
         order.Price = parse_price(field(c.Price), c.Price.name);
         order.OrderQty = parse_quantity(field(c.OrderQty), c.OrderQty.name);
-        if (order.OrdType == OrderType::Limit && order.Price <= 0)
+        if (order.OrderType == OrderType::Limit && order.Price <= 0)
             invalid(c.Price.name, "limit orders require a positive price");
         return order;
     }

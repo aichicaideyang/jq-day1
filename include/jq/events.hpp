@@ -20,7 +20,7 @@ struct Order {
     std::uint64_t TransactTime{};
     OrderId ApplSeqNum{};     // also the order ID referenced by executions
     jq::Side Side{};
-    OrderType OrdType{};
+    jq::OrderType OrderType{};
     jq::Price Price{};
     Qty OrderQty{};
 };
