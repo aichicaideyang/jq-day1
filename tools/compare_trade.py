@@ -4,4 +4,4 @@ from compare_csv import main
 
 
 if __name__ == "__main__":
-    raise SystemExit(main("trade", "TradePrice"))
+    raise SystemExit(main("trade"))

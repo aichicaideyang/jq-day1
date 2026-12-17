@@ -59,7 +59,7 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 | --- | --- |
 | 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
 | 序号与时间 | 同一输入行的 `channelNo`、`ApplSeqNum`、`sequenceNo` 和 `clockAtArrival` 数值应一致。`TransactTime` 和提供的 `SecurityID` 保留原文 |
-| 价格与数量 | 明细的 `Price` 和 `TradePrice` 使用 N13(4) 整数，源值 `150300` 导出为 `150300`，撤单源值 `0` 导出为 `0`。源文件若写元小数，脚本先换算成 N13(4) 整数。`100.00` 股对应整数 `100` |
+| 价格与数量 | `Price` 和 `TradePrice` 使用 N13(4) 整数，脚本直接比较文本。源值 `150300` 导出为 `150300`，撤单源值 `0` 导出为 `0`。`100.00` 股对应整数 `100` |
 | 委托类型 | `Side`、`OrdType` 与原数据对应，原始 `OrderType` 也与导出的 `OrdType` 比较。小写 `u` 统一输出为 `U` |
 | 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。Trade 明细附带 `nts`（累计成交笔数）、`cvl`（累计成交股数）和 `cto`（累计成交额，单位元），仅 `F` 增加这三项 |
 
@@ -136,19 +136,21 @@ quit
 | --- | --- | --- | --- |
 | 源序号 | `sequenceNo` | `sequenceNo` | 保留源序号，两表的编号范围待核对 |
 | 到达时间 | `clockAtArrival` | `clockAtArrival` | 保留非负整数值，暂按微秒解释 |
-| 交易所时间 | `TransactTime` | `TransactTime` | 必填，保留原文和精度。暂不猜测时间编码 |
-| 证券代码 | `SecurityID` | `SecurityID` | 可选字符串，保留前导零。如有此列，每行必须有值，两个文件中出现的代码必须一致 |
+| 交易所时间 | `TransactTime` | `TransactTime` | 必填，读取十进制数字到 `uint64_t`，明细按原字段宽度恢复前导零 |
+| 证券代码 | `SecurityID` | `SecurityID` | 可选 `uint32_t`，明细按原字段宽度恢复前导零。如有此列，每行必须有值，两个文件中出现的代码必须一致 |
 | 消息记录号 | `ApplSeqNum` | `ApplSeqNum` | 两表均为本条消息的正整数记录号。委托表上同时作为委托号 |
 | 原委托引用 | — | `BidApplSeqNum`、`OfferApplSeqNum` | 成交时两侧均为正数，撤单时仅被撤一侧为正数，另一侧填 0 |
 | 类型 | `OrdType`，兼容 `OrderType` | `ExecType` | 委托 1 市价、2 限价、U 本方最优，兼容小写 u。成交 F，撤销 4 |
 | 方向 | `Side` | 由委托引用确定 | 1 买，2 卖 |
-| 价格 | `Price` | `TradePrice` | 内部以万分之一元存储。整数文本按 N13(4) 原值读取，带小数点的文本按元精确转换。撤单的价格不参与成交额累计 |
+| 价格 | `Price` | `TradePrice` | 按 N13(4) 原始整数读取，单位为万分之一元。撤单的价格不参与成交额累计 |
 | 数量 | `OrderQty` | `TradeQty` | 暂按股读取，100 和 100.00 均为 100 股，非整股报错 |
 | 频道 | `channelNo` | `channelNo` | 必填，32 位无符号整数 |
 
 以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。例子中第一笔成交的 `sequenceNo=4`，`ApplSeqNum=104`，买卖委托分别是 101 和 103。同频道归并看 104，查原单用 101 和 103。
 
-实际的 Order 和 Trade CSV 使用 N13(4) 原始整数，例如 `150300` 表示 15.03 元，与参考快照价格的单位对应。读取器也接受带小数点的元数值。10 元可写成 `100000` 或 `10.0`。
+Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示 15.03 元。参考快照的价格以元表示。当前 `TransactTime` 按纯数字输入处理，例如 `20220615093000000` 或 `093000123`。
+
+字段位宽按输入范围和计算范围选取。`SecurityID` 和 `channelNo` 是非负标识，32 位足够。`sequenceNo`、`ApplSeqNum` 及两侧委托引用用 `uint64_t` 容纳大序号。`TransactTime` 用 `uint64_t` 存储数字编码。`clockAtArrival` 用 `int64_t`，便于表示带符号的时间差。价格、数量和成交额内部用 `int64_t` 定点或整数表示，支持计算差值以及累计较大的股数和金额。
 
 股票成交量的业务单位是股。深交所原始 Binary 协议的 `Qty` 为 N15(2)，100 股直接导出为原始整数时写作 `10000`。当前解析要求 CSV 数量已经换算成股。只累计 `ExecType=F` 的数量和金额。
 

@@ -14,41 +14,32 @@ NUMERIC_FIELDS = {
     "nts", "cvl", "cto",
 }
 NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
-UNSIGNED_INTEGER = re.compile(r"[0-9]+")
 
 
-def number(value, *, exponent=0):
+def number(value):
     if NUMBER.fullmatch(value) is None:
         raise ValueError(f"expected a decimal number, got {value!r}")
-    if exponent:
-        # Construct the scaled value directly to avoid Decimal context rounding.
-        value = f"{value}e{exponent}"
     return Decimal(value)
 
 
-def equivalent(field, original, exported, price_field):
-    if field == price_field:
-        if UNSIGNED_INTEGER.fullmatch(exported) is None:
-            return False
-        # A decimal point in the source denotes yuan. The export always uses N13(4).
-        return number(original, exponent=4 if "." in original else 0) == Decimal(exported)
+def equivalent(field, original, exported):
     if original == exported:
         return True
     if field in NUMERIC_FIELDS:
         return number(original) == number(exported)
     if field in {"OrdType", "OrderType"}:
         return original.upper() == exported.upper()
-    return original == exported
+    return False
 
 
-def columns(reader, path, price_field):
+def columns(reader, path):
     header = next(reader, [])
     if not header or "" in header:
         raise ValueError(f"{path}: missing or empty header field")
     indices = {name: index for index, name in enumerate(header)}
     if len(indices) != len(header):
         raise ValueError(f"{path}: duplicate header field")
-    if price_field == "Price" and "OrdType" not in indices:
+    if "OrdType" not in indices and "OrderType" in indices:
         return {"OrdType" if name == "OrderType" else name: index for name, index in indices.items()}
     return indices
 
@@ -67,9 +58,9 @@ def records(reader, path, width):
         yield line, row
 
 
-def compare(original_reader, exported_reader, original_path, exported_path, price_field):
-    original_columns = columns(original_reader, original_path, price_field)
-    exported_columns = columns(exported_reader, exported_path, price_field)
+def compare(original_reader, exported_reader, original_path, exported_path):
+    original_columns = columns(original_reader, original_path)
+    exported_columns = columns(exported_reader, exported_path)
     shared = [
         (name, index, exported_columns[name])
         for name, index in original_columns.items()
@@ -97,7 +88,7 @@ def compare(original_reader, exported_reader, original_path, exported_path, pric
             before = original_row[original_index]
             after = exported_row[exported_index]
             try:
-                matches = equivalent(name, before, after, price_field)
+                matches = equivalent(name, before, after)
             except ValueError as error:
                 raise ValueError(f"field {name}, {original_path}:{original_line}, "
                                  f"{exported_path}:{exported_line}, original={before!r}, "
@@ -113,7 +104,7 @@ def compare(original_reader, exported_reader, original_path, exported_path, pric
     return 0
 
 
-def main(kind, price_field):
+def main(kind):
     parser = argparse.ArgumentParser(description=f"Compare original and exported {kind} CSV files.")
     parser.add_argument("original", metavar="ORIGINAL.csv")
     parser.add_argument("exported", metavar="EXPORTED.csv")
@@ -122,7 +113,7 @@ def main(kind, price_field):
         with open(args.original, encoding="utf-8-sig", newline="") as original, \
              open(args.exported, encoding="utf-8-sig", newline="") as exported:
             return compare(csv.reader(original, strict=True), csv.reader(exported, strict=True),
-                           args.original, args.exported, price_field)
+                           args.original, args.exported)
     except (OSError, ValueError, csv.Error) as error:
         print(f"Input error: {error}", file=sys.stderr)
         return 2

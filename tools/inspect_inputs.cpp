@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -18,7 +19,7 @@ struct Totals {
     std::uint64_t cancels = 0;
     std::int64_t volume = 0;
     std::int64_t turnover_e4 = 0;
-    std::string security;
+    std::optional<jq::SecurityId> security;
 };
 
 constexpr auto max_total = std::numeric_limits<std::int64_t>::max();
@@ -47,31 +48,24 @@ void write_yuan(std::ostream& output, std::int64_t amount_e4) {
     output << fraction;
 }
 
-void write_text(std::string_view text) {
-    if (text.find_first_of(",\"") == text.npos) {
-        std::cout << text;
-        return;
-    }
-    std::cout << '"';
-    for (char ch : text) {
-        if (ch == '"') std::cout << '"';
-        std::cout << ch;
-    }
-    std::cout << '"';
+void write_padded(std::uint64_t value, std::size_t width) {
+    const auto digits = std::to_string(value);
+    for (auto i = digits.size(); i < width; ++i) std::cout.put('0');
+    std::cout << digits;
 }
 
 // Preserve the two clocks and both sequence numbers for snapshot comparisons.
-void trace_metadata(const auto& row) {
-    write_text(row.SecurityID);
+void trace_metadata(const auto& row, const jq::Reader& reader) {
+    if (row.SecurityID) write_padded(*row.SecurityID, reader.security_id_width());
     std::cout << ',' << row.channelNo << ',' << row.sequenceNo << ','
               << row.ApplSeqNum << ',' << row.clockAtArrival << ',';
-    write_text(row.TransactTime);
+    write_padded(row.TransactTime, reader.transact_time_width());
     std::cout << ',';
 }
 
-void check_security(const std::string& id, Totals& totals) {
-    if (id.empty()) return;
-    if (totals.security.empty()) totals.security = id;
+void check_security(std::optional<jq::SecurityId> id, Totals& totals) {
+    if (!id) return;
+    if (!totals.security) totals.security = id;
     if (id != totals.security) throw std::invalid_argument("SecurityID: expected a single security");
 }
 
@@ -82,7 +76,7 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 check_security(order->SecurityID, totals);
                 ++totals.orders;
                 if (trace == Trace::Orders) {
-                    trace_metadata(*order);
+                    trace_metadata(*order, reader);
                     std::cout << static_cast<char>(order->Side) << ','
                               << static_cast<char>(order->OrdType) << ',' << order->Price << ','
                               << order->OrderQty << '\n';
@@ -92,7 +86,7 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 check_security(trade.SecurityID, totals);
                 apply(trade, totals);
                 if (trace == Trace::Trades) {
-                    trace_metadata(trade);
+                    trace_metadata(trade, reader);
                     std::cout << static_cast<char>(trade.ExecType) << ','
                               << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ','
                               << trade.TradePrice << ',' << trade.TradeQty << ','

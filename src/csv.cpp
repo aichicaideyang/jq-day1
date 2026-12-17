@@ -1,7 +1,6 @@
 #include "csv.hpp"
 
 #include <charconv>
-#include <limits>
 #include <stdexcept>
 #include <system_error>
 #include <unordered_map>
@@ -24,41 +23,23 @@ Integer parse_integer(std::string_view value, std::string_view field) {
     return parsed;
 }
 
-// Read decimal text directly into fixed-point units. Extra trailing zeroes
-// are harmless, but rounding a nonzero digit would change the event.
-std::int64_t parse_decimal(std::string_view value, std::string_view name, unsigned decimals) {
+Qty parse_quantity(std::string_view value, std::string_view name) {
     const auto dot = value.find('.');
-    const auto whole = value.substr(0, dot);
-    if (whole.empty() || whole.front() == '-') invalid(name, "expected a nonnegative decimal");
-    auto result = parse_integer<std::int64_t>(whole, name);
-    std::string_view fraction;
     if (dot != value.npos) {
-        fraction = value.substr(dot + 1);
-        if (fraction.empty() || fraction.find_first_not_of("0123456789") != value.npos) {
-            invalid(name, "expected decimal digits after the point");
+        const auto fraction = value.substr(dot + 1);
+        if (fraction.empty() || fraction.find_first_not_of('0') != fraction.npos) {
+            invalid(name, "expected a whole number of shares");
         }
     }
-    if (fraction.find_first_not_of('0', decimals) != value.npos) {
-        invalid(name, "value cannot be represented exactly in the configured units");
-    }
-    for (unsigned i = 0; i < decimals; ++i) {
-        const auto digit = i < fraction.size() ? fraction[i] - '0' : 0;
-        if (result > (std::numeric_limits<std::int64_t>::max() - digit) / 10) {
-            invalid(name, "fixed-point value out of range");
-        }
-        result = result * 10 + digit;
-    }
-    return result;
+    const auto qty = parse_integer<Qty>(value.substr(0, dot), name);
+    if (qty <= 0) invalid(name, "must be positive");
+    return qty;
 }
 
 Price parse_price(std::string_view value, std::string_view name) {
-    // Integers already use the N13(4) scale. A decimal point denotes yuan.
-    if (value.find('.') == value.npos) {
-        const auto raw = parse_integer<Price>(value, name);
-        if (raw < 0) invalid(name, "expected a nonnegative price");
-        return raw;
-    }
-    return parse_decimal(value, name, 4);
+    const auto raw = parse_integer<Price>(value, name);
+    if (raw < 0) invalid(name, "expected a nonnegative price");
+    return raw;
 }
 
 Side parse_side(std::string_view value) {
@@ -88,6 +69,15 @@ Reader::Reader(const std::filesystem::path& path, Input input)
 
 std::string Reader::location() const {
     return path_.string() + ": line " + std::to_string(line_number_ ? line_number_ : 1) + ": ";
+}
+
+std::size_t Reader::security_id_width() const {
+    const auto& column = columns_.SecurityID;
+    return column.present() ? fields_[column.index].size() : 0;
+}
+
+std::size_t Reader::transact_time_width() const {
+    return fields_[columns_.TransactTime.index].size();
 }
 
 bool Reader::read_line() {
@@ -184,24 +174,16 @@ Event Reader::parse() const {
         if (!value) invalid(column.name, "must be positive");
         return value;
     };
-    const auto text = [&](const Column& column) {
-        const auto value = field(column);
-        if (value.find_first_not_of(" \t\r\n") == value.npos) invalid(column.name, "must not be blank");
-        return value;
-    };
     const auto metadata = [&](auto& row) {
         row.sequenceNo = sequence(c.sequenceNo);
         row.ApplSeqNum = sequence(c.ApplSeqNum);
         row.channelNo = parse_integer<Channel>(field(c.channelNo), c.channelNo.name);
         row.clockAtArrival = parse_integer<std::int64_t>(field(c.clockAtArrival), c.clockAtArrival.name);
         if (row.clockAtArrival < 0) invalid(c.clockAtArrival.name, "must be nonnegative");
-        row.TransactTime = text(c.TransactTime);
-        if (c.SecurityID.present()) row.SecurityID = text(c.SecurityID);
-    };
-    const auto quantity = [&](const Column& column) {
-        const auto qty = parse_decimal(field(column), column.name, 0);
-        if (qty <= 0) invalid(column.name, "must be positive");
-        return qty;
+        row.TransactTime = parse_integer<std::uint64_t>(field(c.TransactTime), c.TransactTime.name);
+        if (c.SecurityID.present()) {
+            row.SecurityID = parse_integer<SecurityId>(field(c.SecurityID), c.SecurityID.name);
+        }
     };
     if (input_ == Input::Orders) {
         Order order;
@@ -209,7 +191,7 @@ Event Reader::parse() const {
         order.Side = parse_side(field(c.Side));
         order.OrdType = parse_order_type(field(c.OrdType), c.OrdType.name);
         order.Price = parse_price(field(c.Price), c.Price.name);
-        order.OrderQty = quantity(c.OrderQty);
+        order.OrderQty = parse_quantity(field(c.OrderQty), c.OrderQty.name);
         if (order.OrdType == OrderType::Limit && order.Price <= 0)
             invalid(c.Price.name, "limit orders require a positive price");
         return order;
@@ -220,7 +202,7 @@ Event Reader::parse() const {
     trade.BidApplSeqNum = parse_integer<OrderId>(field(c.BidApplSeqNum), c.BidApplSeqNum.name);
     trade.OfferApplSeqNum = parse_integer<OrderId>(field(c.OfferApplSeqNum), c.OfferApplSeqNum.name);
     trade.TradePrice = parse_price(field(c.TradePrice), c.TradePrice.name);
-    trade.TradeQty = quantity(c.TradeQty);
+    trade.TradeQty = parse_quantity(field(c.TradeQty), c.TradeQty.name);
     if (field(c.ExecType) == "F") {
         trade.ExecType = ExecutionType::Trade;
         if (!trade.BidApplSeqNum) invalid(c.BidApplSeqNum.name, "a trade requires a buy order");
