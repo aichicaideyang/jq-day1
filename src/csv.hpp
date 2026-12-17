@@ -20,9 +20,6 @@ public:
     // Empty indicates EOF. Invalid rows and I/O failures throw.
     std::optional<Event> next();
     std::string location() const;
-    // Source widths for restoring leading zeros when exporting the current event.
-    std::size_t security_id_width() const;
-    std::size_t transact_time_width() const;
 
 private:
     std::filesystem::path path_;
@@ -40,7 +37,7 @@ private:
         bool present() const { return index != std::string_view::npos; }
     };
     struct Columns {
-        Column sequenceNo, clockAtArrival, channelNo, TransactTime, SecurityID, ApplSeqNum;
+        Column sequenceNo, clockAtArrival, ChannelNo, TransactTime, SecurityID, ApplSeqNum;
         Column Side, OrdType, Price, OrderQty;
         Column ExecType, BidApplSeqNum, OfferApplSeqNum, TradePrice, TradeQty;
     } columns_;

@@ -71,15 +71,6 @@ std::string Reader::location() const {
     return path_.string() + ": line " + std::to_string(line_number_ ? line_number_ : 1) + ": ";
 }
 
-std::size_t Reader::security_id_width() const {
-    const auto& column = columns_.SecurityID;
-    return column.present() ? fields_[column.index].size() : 0;
-}
-
-std::size_t Reader::transact_time_width() const {
-    return fields_[columns_.TransactTime.index].size();
-}
-
 bool Reader::read_line() {
     if (!std::getline(file_, line_)) {
         if (file_.bad() || !file_.eof()) throw std::runtime_error(path_.string() + ": input read error");
@@ -146,7 +137,7 @@ void Reader::read_header() {
     auto& c = columns_;
     c.sequenceNo = required("sequenceNo");
     c.clockAtArrival = required("clockAtArrival");
-    c.channelNo = required("channelNo");
+    c.ChannelNo = required("ChannelNo");
     c.ApplSeqNum = required("ApplSeqNum");
     c.TransactTime = required("TransactTime");
     if (headings.contains("SecurityID")) c.SecurityID = required("SecurityID");
@@ -177,7 +168,7 @@ Event Reader::parse() const {
     const auto metadata = [&](auto& row) {
         row.sequenceNo = sequence(c.sequenceNo);
         row.ApplSeqNum = sequence(c.ApplSeqNum);
-        row.channelNo = parse_integer<Channel>(field(c.channelNo), c.channelNo.name);
+        row.ChannelNo = parse_integer<Channel>(field(c.ChannelNo), c.ChannelNo.name);
         row.clockAtArrival = parse_integer<std::int64_t>(field(c.clockAtArrival), c.clockAtArrival.name);
         if (row.clockAtArrival < 0) invalid(c.clockAtArrival.name, "must be nonnegative");
         row.TransactTime = parse_integer<std::uint64_t>(field(c.TransactTime), c.TransactTime.name);

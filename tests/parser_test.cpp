@@ -31,15 +31,15 @@ void write_csv(const Path& path, std::string_view text) {
 void orders(const Path& path) {
     // Reordered columns, BOM, CRLF and no newline after the last order.
     write_csv(path, "\xEF\xBB\xBF"
-                    "Side,sequenceNo,SecurityID,Price,OrderQty,OrderType,ApplSeqNum,clockAtArrival,channelNo,TransactTime\r\n"
-                    "1,42,000001,102500,100.00,2,401,1655256600123456,2011,093000120\r\n"
-                    "2,43,000001,0,200,1,402,1655256600123457,2011,093000121\r\n"
-                    "1,44,000001,0,300,U,403,1655256600123458,2011,093000122\r\n"
-                    "1,45,000001,0,300,u,404,1655256600123459,2011,093000123");
+                    "Side,sequenceNo,SecurityID,Price,OrderQty,OrderType,ApplSeqNum,clockAtArrival,ChannelNo,TransactTime\r\n"
+                    "1,42,1,102500,100.00,2,401,1655256600123456,2011,93000120\r\n"
+                    "2,43,1,0,200,1,402,1655256600123457,2011,93000121\r\n"
+                    "1,44,1,0,300,U,403,1655256600123458,2011,93000122\r\n"
+                    "1,45,1,0,300,u,404,1655256600123459,2011,93000123");
     Reader reader(path, Input::Orders);
     const auto limit = std::get<Order>(reader.next().value());
     const auto market = std::get<Order>(reader.next().value());
-    check(limit.sequenceNo == 42 && limit.channelNo == 2011 &&
+    check(limit.sequenceNo == 42 && limit.ChannelNo == 2011 &&
           limit.clockAtArrival == 1655256600123456LL && limit.TransactTime == 93000120ULL &&
           limit.SecurityID == 1U, "incorrect numeric order metadata");
     check(limit.Side == Side::Buy && limit.OrdType == OrderType::Limit && limit.ApplSeqNum == 401 &&
@@ -52,16 +52,16 @@ void orders(const Path& path) {
 }
 
 void trades(const Path& path) {
-    write_csv(path, "channelNo,TradeQty,TradePrice,ExecType,BidApplSeqNum,TransactTime,OfferApplSeqNum,"
+    write_csv(path, "ChannelNo,TradeQty,TradePrice,ExecType,BidApplSeqNum,TransactTime,OfferApplSeqNum,"
                     "sequenceNo,clockAtArrival,ApplSeqNum,SecurityID\n"
-                    "2011,100.00,102900,F,401,20220615093000120,402,51,1655256600123461,405,000001\n"
-                    "2011,200,0,4,403,20220615093000121,0,52,1655256600123462,408,000001\n"
-                    "2011,100,0,4,0,20220615093000122,402,53,1655256600123463,409,000001\n");
+                    "2011,100.00,102900,F,401,20220615093000120,402,51,1655256600123461,405,1\n"
+                    "2011,200,0,4,403,20220615093000121,0,52,1655256600123462,408,1\n"
+                    "2011,100,0,4,0,20220615093000122,402,53,1655256600123463,409,1\n");
     Reader reader(path, Input::Trades);
     const auto fill = std::get<Trade>(reader.next().value());
     const auto buy = std::get<Trade>(reader.next().value());
     const auto sell = std::get<Trade>(reader.next().value());
-    check(fill.sequenceNo == 51 && fill.channelNo == 2011 &&
+    check(fill.sequenceNo == 51 && fill.ChannelNo == 2011 &&
           fill.clockAtArrival == 1655256600123461LL && fill.TransactTime == 20220615093000120ULL &&
           fill.SecurityID == 1U, "incorrect numeric trade metadata");
     check(fill.ExecType == ExecutionType::Trade && fill.ApplSeqNum == 405 && fill.BidApplSeqNum == 401 &&
@@ -76,25 +76,25 @@ void trades(const Path& path) {
 }
 
 void quoted_fields(const Path& path) {
-    write_csv(path, "\"sequenceNo\",clockAtArrival,unused,channelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,extra\r\n"
-                    "7,1655256600123456,\"other, \"\"metadata\"\"\",2011,301,\"093000123\",1,\"102500\",100,2,\r\n");
+    write_csv(path, "\"sequenceNo\",clockAtArrival,unused,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,extra\r\n"
+                    "7,1655256600123456,\"other, \"\"metadata\"\"\",2011,301,\"93000123\",1,\"102500\",100,2,\r\n");
     Reader reader(path, Input::Orders);
     const auto row = std::get<Order>(reader.next().value());
-    check(row.sequenceNo == 7 && row.channelNo == 2011 && row.TransactTime == 93000123ULL &&
+    check(row.sequenceNo == 7 && row.ChannelNo == 2011 && row.TransactTime == 93000123ULL &&
           row.Price == 102500 && row.OrderQty == 100, "quoted CSV columns shifted");
 }
 
 void precision(const Path& path) {
     // Preserve integer values beyond floating-point precision and all four price digits.
-    write_csv(path, "sequenceNo,clockAtArrival,channelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,Extra\n"
-                    "9007199254740993,9999999999999999,0,9007199254740995,093000123,1,107,1.00,2,ignored\n"
-                    "9007199254740994,999999999999999,0,9007199254740996,093000123,1,107,1,2,ignored\n"
-                    "9007199254740995,99999999999999999,0,9007199254740997,093000123,1,9223372036854775807,1,2,ignored\n");
+    write_csv(path, "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,Extra\n"
+                    "9007199254740993,9999999999999999,0,9007199254740995,93000123,1,107,1.00,2,ignored\n"
+                    "9007199254740994,999999999999999,0,9007199254740996,93000123,1,107,1,2,ignored\n"
+                    "9007199254740995,99999999999999999,0,9007199254740997,93000123,1,9223372036854775807,1,2,ignored\n");
     {
         Reader reader(path, Input::Orders);
         const auto order = std::get<Order>(reader.next().value());
         check(order.sequenceNo == 9007199254740993ULL && order.clockAtArrival == 9999999999999999LL &&
-              order.channelNo == 0 && order.ApplSeqNum == 9007199254740995ULL &&
+              order.ChannelNo == 0 && order.ApplSeqNum == 9007199254740995ULL &&
               !order.SecurityID && order.TransactTime == 93000123ULL &&
               order.Price == 107 && order.OrderQty == 1, "lost order metadata or price precision");
         const auto short_arrival = std::get<Order>(reader.next().value());
@@ -104,13 +104,13 @@ void precision(const Path& path) {
               large_price.clockAtArrival == 99999999999999999LL, "lost integer price or long arrival time");
     }
     write_csv(path, "sequenceNo,clockAtArrival,ExecType,TradePrice,TradeQty,BidApplSeqNum,OfferApplSeqNum,"
-                    "TransactTime,ApplSeqNum,channelNo,SecurityID\n"
+                    "TransactTime,ApplSeqNum,ChannelNo,SecurityID\n"
                     "51,1655256600123461,F,102907,100,9007199254740995,9007199254740997,"
                     "18446744073709551615,9007199254740999,4294967295,4294967295\n");
     Reader reader(path, Input::Trades);
     const auto trade = std::get<Trade>(reader.next().value());
     check(trade.ApplSeqNum == 9007199254740999ULL && trade.BidApplSeqNum == 9007199254740995ULL &&
-          trade.OfferApplSeqNum == 9007199254740997ULL && trade.channelNo == 4294967295U &&
+          trade.OfferApplSeqNum == 9007199254740997ULL && trade.ChannelNo == 4294967295U &&
           trade.SecurityID == std::numeric_limits<SecurityId>::max() &&
           trade.TransactTime == std::numeric_limits<std::uint64_t>::max() && trade.TradePrice == 102907,
           "lost trade metadata or price precision");
@@ -135,8 +135,8 @@ void rejects(const Path& path, Input kind, const std::string& text,
 
 void malformed_csv(const Path& path) {
     const std::string header =
-        "sequenceNo,clockAtArrival,channelNo,ApplSeqNum,TransactTime,Side,OrdType,Price,OrderQty";
-    const std::string row = "7,1655256600123456,2011,103,093000120,1,2,102500,100";
+        "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,OrdType,Price,OrderQty";
+    const std::string row = "7,1655256600123456,2011,103,93000120,1,2,102500,100";
     rejects(path, Input::Orders, "", 1, "header");
     rejects(path, Input::Orders, header + ",Side\n", 1, "header");
     rejects(path, Input::Orders, header + ",\n", 1, "header");
@@ -174,8 +174,8 @@ std::string fixture(const Fields& fields, std::string_view target, std::string_v
 void malformed_fields(const Path& path) {
     for (const auto input : {Input::Orders, Input::Trades}) {
         Fields fields{{"sequenceNo", "7"}, {"clockAtArrival", "1655256600123456"},
-                      {"channelNo", "2011"}, {"ApplSeqNum", "103"},
-                      {"TransactTime", "20220615093000120"}, {"SecurityID", "000001"}};
+                      {"ChannelNo", "2011"}, {"ApplSeqNum", "103"},
+                      {"TransactTime", "20220615093000120"}, {"SecurityID", "1"}};
         if (input == Input::Orders) {
             fields.insert(fields.end(), {{"Side", "1"}, {"OrdType", "2"},
                                          {"Price", "102500"}, {"OrderQty", "100"}});
@@ -196,8 +196,8 @@ void malformed_fields(const Path& path) {
         bad("clockAtArrival", "-1");
         bad("clockAtArrival", "9223372036854775808");
         bad("clockAtArrival", "165525660012345X");
-        bad("channelNo", "-1");
-        bad("channelNo", "4294967296");
+        bad("ChannelNo", "-1");
+        bad("ChannelNo", "4294967296");
         bad("ApplSeqNum", "0");
         bad("ApplSeqNum", "x");
         bad("TransactTime", " \t ");

@@ -9,7 +9,7 @@ from itertools import zip_longest
 
 
 NUMERIC_FIELDS = {
-    "sequenceNo", "clockAtArrival", "channelNo", "ApplSeqNum",
+    "sequenceNo", "clockAtArrival", "ChannelNo", "ApplSeqNum",
     "BidApplSeqNum", "OfferApplSeqNum", "OrderQty", "TradeQty",
     "nts", "cvl", "cto",
 }

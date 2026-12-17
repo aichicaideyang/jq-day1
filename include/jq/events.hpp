@@ -16,7 +16,7 @@ enum class ExecutionType : char { Trade = 'F', Cancel = '4' };
 struct Order {
     Seq sequenceNo{};
     std::int64_t clockAtArrival{};
-    Channel channelNo{};
+    Channel ChannelNo{};
     std::optional<SecurityId> SecurityID;
     std::uint64_t TransactTime{};
     OrderId ApplSeqNum{};     // also the order ID referenced by executions
@@ -29,7 +29,7 @@ struct Order {
 struct Trade {
     Seq sequenceNo{};
     std::int64_t clockAtArrival{};
-    Channel channelNo{};
+    Channel ChannelNo{};
     std::optional<SecurityId> SecurityID;
     std::uint64_t TransactTime{};
     Seq ApplSeqNum{}; // this message's number, independent of both order references

@@ -48,19 +48,11 @@ void write_yuan(std::ostream& output, std::int64_t amount_e4) {
     output << fraction;
 }
 
-void write_padded(std::uint64_t value, std::size_t width) {
-    const auto digits = std::to_string(value);
-    for (auto i = digits.size(); i < width; ++i) std::cout.put('0');
-    std::cout << digits;
-}
-
 // Preserve the two clocks and both sequence numbers for snapshot comparisons.
-void trace_metadata(const auto& row, const jq::Reader& reader) {
-    if (row.SecurityID) write_padded(*row.SecurityID, reader.security_id_width());
-    std::cout << ',' << row.channelNo << ',' << row.sequenceNo << ','
-              << row.ApplSeqNum << ',' << row.clockAtArrival << ',';
-    write_padded(row.TransactTime, reader.transact_time_width());
-    std::cout << ',';
+void trace_metadata(const auto& row) {
+    if (row.SecurityID) std::cout << *row.SecurityID;
+    std::cout << ',' << row.ChannelNo << ',' << row.sequenceNo << ','
+              << row.ApplSeqNum << ',' << row.clockAtArrival << ',' << row.TransactTime << ',';
 }
 
 void check_security(std::optional<jq::SecurityId> id, Totals& totals) {
@@ -76,7 +68,7 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 check_security(order->SecurityID, totals);
                 ++totals.orders;
                 if (trace == Trace::Orders) {
-                    trace_metadata(*order, reader);
+                    trace_metadata(*order);
                     std::cout << static_cast<char>(order->Side) << ','
                               << static_cast<char>(order->OrdType) << ',' << order->Price << ','
                               << order->OrderQty << '\n';
@@ -86,7 +78,7 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 check_security(trade.SecurityID, totals);
                 apply(trade, totals);
                 if (trace == Trace::Trades) {
-                    trace_metadata(trade, reader);
+                    trace_metadata(trade);
                     std::cout << static_cast<char>(trade.ExecType) << ','
                               << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ','
                               << trade.TradePrice << ',' << trade.TradeQty << ','
@@ -117,7 +109,7 @@ int main(int argc, char** argv) {
         jq::Reader trades(argv[2], jq::Input::Trades);
         Totals totals;
         if (trace != Trace::None) {
-            std::cout << "SecurityID,channelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
+            std::cout << "SecurityID,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
             if (trace == Trace::Orders) {
                 std::cout << "Side,OrdType,Price,OrderQty\n";
             } else {
