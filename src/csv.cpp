@@ -140,7 +140,7 @@ void Reader::read_header() {
     c.ChannelNo = required("ChannelNo");
     c.ApplSeqNum = required("ApplSeqNum");
     c.TransactTime = required("TransactTime");
-    if (headings.contains("SecurityID")) c.SecurityID = required("SecurityID");
+    c.SecurityID = required("SecurityID");
 
     if (input_ == Input::Orders) {
         c.Side = required("Side");
@@ -172,9 +172,7 @@ Event Reader::parse() const {
         row.clockAtArrival = parse_integer<std::int64_t>(field(c.clockAtArrival), c.clockAtArrival.name);
         if (row.clockAtArrival < 0) invalid(c.clockAtArrival.name, "must be nonnegative");
         row.TransactTime = parse_integer<std::uint64_t>(field(c.TransactTime), c.TransactTime.name);
-        if (c.SecurityID.present()) {
-            row.SecurityID = parse_integer<SecurityId>(field(c.SecurityID), c.SecurityID.name);
-        }
+        row.SecurityID = parse_integer<SecurityId>(field(c.SecurityID), c.SecurityID.name);
     };
     if (input_ == Input::Orders) {
         Order order;

@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,7 +18,7 @@ struct Totals {
     std::uint64_t cancels = 0;
     std::int64_t volume = 0;
     std::int64_t turnover_e4 = 0;
-    std::optional<jq::SecurityId> security;
+    jq::SecurityId security = 0;
 };
 
 constexpr auto max_total = std::numeric_limits<std::int64_t>::max();
@@ -50,14 +49,14 @@ void write_yuan(std::ostream& output, std::int64_t amount_e4) {
 
 // Preserve the two clocks and both sequence numbers for snapshot comparisons.
 void trace_metadata(const auto& row) {
-    if (row.SecurityID) std::cout << *row.SecurityID;
-    std::cout << ',' << row.ChannelNo << ',' << row.sequenceNo << ','
+    std::cout << row.SecurityID << ',' << row.ChannelNo << ',' << row.sequenceNo << ','
               << row.ApplSeqNum << ',' << row.clockAtArrival << ',' << row.TransactTime << ',';
 }
 
-void check_security(std::optional<jq::SecurityId> id, Totals& totals) {
-    if (!id) return;
-    if (!totals.security) totals.security = id;
+void check_security(jq::SecurityId id, Totals& totals) {
+    if (totals.orders == 0 && totals.trades == 0 && totals.cancels == 0) {
+        totals.security = id;
+    }
     if (id != totals.security) throw std::invalid_argument("SecurityID: expected a single security");
 }
 

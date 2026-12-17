@@ -76,26 +76,26 @@ void trades(const Path& path) {
 }
 
 void quoted_fields(const Path& path) {
-    write_csv(path, "\"sequenceNo\",clockAtArrival,unused,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,extra\r\n"
-                    "7,1655256600123456,\"other, \"\"metadata\"\"\",2011,301,\"93000123\",1,\"102500\",100,2,\r\n");
+    write_csv(path, "\"sequenceNo\",clockAtArrival,unused,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,SecurityID,extra\r\n"
+                    "7,1655256600123456,\"other, \"\"metadata\"\"\",2011,301,\"93000123\",1,\"102500\",100,2,1,\r\n");
     Reader reader(path, Input::Orders);
     const auto row = std::get<Order>(reader.next().value());
     check(row.sequenceNo == 7 && row.ChannelNo == 2011 && row.TransactTime == 93000123ULL &&
-          row.Price == 102500 && row.OrderQty == 100, "quoted CSV columns shifted");
+          row.Price == 102500 && row.OrderQty == 100 && row.SecurityID == 1U, "quoted CSV columns shifted");
 }
 
 void precision(const Path& path) {
     // Preserve integer values beyond floating-point precision and all four price digits.
-    write_csv(path, "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,Extra\n"
-                    "9007199254740993,9999999999999999,0,9007199254740995,93000123,1,107,1.00,2,ignored\n"
-                    "9007199254740994,999999999999999,0,9007199254740996,93000123,1,107,1,2,ignored\n"
-                    "9007199254740995,99999999999999999,0,9007199254740997,93000123,1,9223372036854775807,1,2,ignored\n");
+    write_csv(path, "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,SecurityID,Extra\n"
+                    "9007199254740993,9999999999999999,0,9007199254740995,93000123,1,107,1.00,2,300001,ignored\n"
+                    "9007199254740994,999999999999999,0,9007199254740996,93000123,1,107,1,2,300001,ignored\n"
+                    "9007199254740995,99999999999999999,0,9007199254740997,93000123,1,9223372036854775807,1,2,300001,ignored\n");
     {
         Reader reader(path, Input::Orders);
         const auto order = std::get<Order>(reader.next().value());
         check(order.sequenceNo == 9007199254740993ULL && order.clockAtArrival == 9999999999999999LL &&
               order.ChannelNo == 0 && order.ApplSeqNum == 9007199254740995ULL &&
-              !order.SecurityID && order.TransactTime == 93000123ULL &&
+              order.SecurityID == 300001U && order.TransactTime == 93000123ULL &&
               order.Price == 107 && order.OrderQty == 1, "lost order metadata or price precision");
         const auto short_arrival = std::get<Order>(reader.next().value());
         check(short_arrival.clockAtArrival == 999999999999999LL, "lost short arrival time");
@@ -135,8 +135,8 @@ void rejects(const Path& path, Input kind, const std::string& text,
 
 void malformed_csv(const Path& path) {
     const std::string header =
-        "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,OrdType,Price,OrderQty";
-    const std::string row = "7,1655256600123456,2011,103,93000120,1,2,102500,100";
+        "sequenceNo,clockAtArrival,ChannelNo,ApplSeqNum,TransactTime,Side,OrdType,Price,OrderQty,SecurityID";
+    const std::string row = "7,1655256600123456,2011,103,93000120,1,2,102500,100,1";
     rejects(path, Input::Orders, "", 1, "header");
     rejects(path, Input::Orders, header + ",Side\n", 1, "header");
     rejects(path, Input::Orders, header + ",\n", 1, "header");
@@ -188,7 +188,7 @@ void malformed_fields(const Path& path) {
         };
         for (const auto& column : fields) {
             const auto name = column.first;
-            if (name != "SecurityID") rejects(path, input, fixture(fields, name, "", true), 1, name);
+            rejects(path, input, fixture(fields, name, "", true), 1, name);
             bad(name, "");
         }
         bad("sequenceNo", "0");

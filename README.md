@@ -58,7 +58,7 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 | 检查项 | 预期关系 |
 | --- | --- |
 | 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
-| 频道、序号与时间 | 同一输入行的 `ChannelNo`、`ApplSeqNum`、`sequenceNo`、`clockAtArrival`、`TransactTime` 和提供的 `SecurityID` 应一致 |
+| 证券、频道、序号与时间 | 同一输入行的 `SecurityID`、`ChannelNo`、`ApplSeqNum`、`sequenceNo`、`clockAtArrival` 和 `TransactTime` 应一致 |
 | 价格与数量 | `Price` 和 `TradePrice` 使用 N13(4) 整数，脚本直接比较文本。源值 `150300` 导出为 `150300`，撤单源值 `0` 导出为 `0`。`100.00` 股对应整数 `100` |
 | 委托类型 | `Side`、`OrdType` 与原数据对应，原始 `OrderType` 也与导出的 `OrdType` 比较。小写 `u` 统一输出为 `U` |
 | 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。Trade 明细附带 `nts`（累计成交笔数）、`cvl`（累计成交股数）和 `cto`（累计成交额，单位元），仅 `F` 增加这三项 |
@@ -130,14 +130,14 @@ quit
 
 读取器按表头定位深市逐笔字段。只转换下表中使用的字段，其余列只参与分列和行宽校验。
 
-除 `SecurityID` 外，下表中列出的字段都需要提供。[Order 和 Trade](include/jq/events.hpp) 的成员名直接对应 CSV 表头。若外部列名不同，修改 [Reader::read_header()](src/csv.cpp) 的列名绑定即可。
+下表列出的字段均为必填。[Order 和 Trade](include/jq/events.hpp) 的成员名直接对应 CSV 表头。若外部列名不同，修改 [Reader::read_header()](src/csv.cpp) 的列名绑定即可。
 
 | 内容 | 委托文件 | 成交撤单文件 | 解析约定 |
 | --- | --- | --- | --- |
 | 源序号 | `sequenceNo` | `sequenceNo` | 保留源序号，两表的编号范围待核对 |
 | 到达时间 | `clockAtArrival` | `clockAtArrival` | 保留非负整数值，暂按微秒解释 |
 | 交易所时间 | `TransactTime` | `TransactTime` | 必填，按 `uint64_t` 读取并导出 |
-| 证券代码 | `SecurityID` | `SecurityID` | 可选 `uint32_t`。如有此列，每行必须有值，两个文件中出现的代码必须一致 |
+| 证券代码 | `SecurityID` | `SecurityID` | `uint32_t`，两份文件的所有记录使用同一证券代码 |
 | 消息记录号 | `ApplSeqNum` | `ApplSeqNum` | 两表均为本条消息的正整数记录号。委托表上同时作为委托号 |
 | 原委托引用 | — | `BidApplSeqNum`、`OfferApplSeqNum` | 成交时两侧均为正数，撤单时仅被撤一侧为正数，另一侧填 0 |
 | 类型 | `OrdType`，兼容 `OrderType` | `ExecType` | 委托 1 市价、2 限价、U 本方最优，兼容小写 u。成交 F，撤销 4 |

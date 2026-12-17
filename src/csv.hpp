@@ -34,7 +34,6 @@ private:
     struct Column {
         std::string_view name;
         std::size_t index = std::string_view::npos;
-        bool present() const { return index != std::string_view::npos; }
     };
     struct Columns {
         Column sequenceNo, clockAtArrival, ChannelNo, TransactTime, SecurityID, ApplSeqNum;
