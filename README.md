@@ -59,11 +59,11 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 | --- | --- |
 | 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
 | 序号与时间 | 同一输入行的 `channelNo`、`ApplSeqNum`、`sequenceNo` 和 `clockAtArrival` 数值应一致。`TransactTime` 和提供的 `SecurityID` 保留原文 |
-| 价格与数量 | 原始 `Price=150300` 对应导出的 `Price=15.03` 元，`TradePrice` 同理。`100.00` 股对应整数 `100`。脚本按精确数值比较 |
+| 价格与数量 | 明细的 `Price` 和 `TradePrice` 使用 N13(4) 整数，源值 `150300` 导出为 `150300`，撤单源值 `0` 导出为 `0`。源文件若写元小数，脚本先换算成 N13(4) 整数。`100.00` 股对应整数 `100` |
 | 委托类型 | `Side`、`OrdType` 与原数据对应，原始 `OrderType` 也与导出的 `OrdType` 比较。小写 `u` 统一输出为 `U` |
 | 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。Trade 明细附带 `nts`（累计成交笔数）、`cvl`（累计成交股数）和 `cto`（累计成交额，单位元），仅 `F` 增加这三项 |
 
-价格和成交额以十进制元输出，至少保留两位小数。第三、四位有非零值时保留精度。样例第一笔成交的 `ApplSeqNum` 是 104，`TradePrice` 为 10.25，`TradeQty` 为 100，`cto` 为 1025.00。用电子表格查看时，把证券代码、序号和时间列设为文本，避免丢失前导零或末位数字。
+`cto` 以元输出，累计金额在展示时四舍五入到两位小数。样例第一笔成交的 `ApplSeqNum` 是 104，`TradePrice` 为 `102500`，`TradeQty` 为 `100`，`cto` 为 `1025.00`。用电子表格查看时，把证券代码、序号和时间列设为文本，避免丢失前导零或末位数字。
 
 ## 3. 调试
 

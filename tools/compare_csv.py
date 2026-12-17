@@ -14,22 +14,24 @@ NUMERIC_FIELDS = {
     "nts", "cvl", "cto",
 }
 NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+UNSIGNED_INTEGER = re.compile(r"[0-9]+")
 
 
-def number(value, original_price=False):
+def number(value, *, exponent=0):
     if NUMBER.fullmatch(value) is None:
         raise ValueError(f"expected a decimal number, got {value!r}")
-    if original_price and "." not in value:
-        # Insert the decimal point in the N13(4) integer without rounding.
-        sign = "-" if value.startswith("-") else ""
-        digits = value[len(sign):].zfill(5)
-        value = f"{sign}{digits[:-4]}.{digits[-4:]}"
+    if exponent:
+        # Construct the scaled value directly to avoid Decimal context rounding.
+        value = f"{value}e{exponent}"
     return Decimal(value)
 
 
 def equivalent(field, original, exported, price_field):
     if field == price_field:
-        return number(original, original_price=True) == number(exported)
+        if UNSIGNED_INTEGER.fullmatch(exported) is None:
+            return False
+        # A decimal point in the source denotes yuan. The export always uses N13(4).
+        return number(original, exponent=4 if "." in original else 0) == Decimal(exported)
     if original == exported:
         return True
     if field in NUMERIC_FIELDS:

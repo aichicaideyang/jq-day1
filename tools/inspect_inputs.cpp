@@ -38,10 +38,13 @@ void apply(const jq::Trade& trade, Totals& totals) {
 }
 
 void write_yuan(std::ostream& output, std::int64_t amount_e4) {
-    auto fraction = std::to_string(amount_e4 % jq::price_units_per_yuan);
-    fraction.insert(0, 4 - fraction.size(), '0');
-    while (fraction.size() > 2 && fraction.back() == '0') fraction.pop_back();
-    output << amount_e4 / jq::price_units_per_yuan << '.' << fraction;
+    constexpr auto units_per_cent = jq::price_units_per_yuan / 100;
+    auto cents = amount_e4 / units_per_cent;
+    if (amount_e4 % units_per_cent >= units_per_cent / 2) ++cents;
+    const auto fraction = cents % 100;
+    output << cents / 100 << '.';
+    if (fraction < 10) output << '0';
+    output << fraction;
 }
 
 void write_text(std::string_view text) {
@@ -81,9 +84,8 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 if (trace == Trace::Orders) {
                     trace_metadata(*order);
                     std::cout << static_cast<char>(order->Side) << ','
-                              << static_cast<char>(order->OrdType) << ',';
-                    write_yuan(std::cout, order->Price);
-                    std::cout << ',' << order->OrderQty << '\n';
+                              << static_cast<char>(order->OrdType) << ',' << order->Price << ','
+                              << order->OrderQty << '\n';
                 }
             } else {
                 const auto& trade = std::get<jq::Trade>(*event);
@@ -92,9 +94,8 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 if (trace == Trace::Trades) {
                     trace_metadata(trade);
                     std::cout << static_cast<char>(trade.ExecType) << ','
-                              << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ',';
-                    write_yuan(std::cout, trade.TradePrice);
-                    std::cout << ',' << trade.TradeQty << ','
+                              << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ','
+                              << trade.TradePrice << ',' << trade.TradeQty << ','
                               << totals.trades << ',' << totals.volume << ',';
                     write_yuan(std::cout, totals.turnover_e4);
                     std::cout << '\n';
