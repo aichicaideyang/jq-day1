@@ -23,13 +23,14 @@ if(BUILD_TESTING)
     set(smoke "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke")
     add_test(NAME inspect_sze COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv")
     set_tests_properties(inspect_sze PROPERTIES
-        PASS_REGULAR_EXPRESSION "orders=4 trades=2 cancels=2 volume_shares=300 turnover_yuan=3073[.]0000")
+        PASS_REGULAR_EXPRESSION "orders=4 trades=2 cancels=2 volume_shares=300 turnover_yuan=3073[.]00")
 
     add_test(NAME trace_orders COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv" --trace-orders)
     set_tests_properties(trace_orders PROPERTIES
-        PASS_REGULAR_EXPRESSION "000001,2011,1,101,1655256600000123,20220615093000000,1,2,102500,100")
+        PASS_REGULAR_EXPRESSION "Side,OrdType,Price,OrderQty\n000001,2011,1,101,1655256600000123,20220615093000000,1,2,10[.]25,100")
 
     add_test(NAME trace_trades COMMAND jq_inspect "${smoke}/sze_order.csv" "${smoke}/sze_trade.csv" --trace-trades)
     set_tests_properties(trace_trades PROPERTIES
-        PASS_REGULAR_EXPRESSION "000001,2011,7,107,1655256600004123,20220615093000004,4,102,0,0,100,2,300,3073[.]0000")
+        PASS_REGULAR_EXPRESSION
+            "TradePrice,TradeQty,nts,cvl,cto\n000001,2011,4,104,1655256600002124,20220615093000002,F,101,103,10[.]25,100,1,100,1025[.]00\n[^\n]*\n000001,2011,7,107,1655256600004123,20220615093000004,4,102,0,0[.]00,100,2,300,3073[.]00")
 endif()

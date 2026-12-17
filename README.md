@@ -17,10 +17,10 @@ cmake --build build --parallel
 预期输出如下。
 
 ```text
-orders=4 trades=2 cancels=2 volume_shares=300 turnover_yuan=3073.0000
+orders=4 trades=2 cancels=2 volume_shares=300 turnover_yuan=3073.00
 ```
 
-样例中两笔成交分别为 10.25 元 × 100 股和 10.24 元 × 200 股，合计 3073.00 元。成交额以元输出，固定保留四位小数。两笔撤单只增加 `cancels`。
+样例中两笔成交分别为 10.25 元 × 100 股和 10.24 元 × 200 股，合计 3073.00 元。两笔撤单只增加 `cancels`。
 
 需要运行自动测试时，执行 `ctest --test-dir build --output-on-failure`。测试使用仓库自带的合成数据。换用真实文件时，保留 `tests/smoke/` 和 CMake 中的预期结果。
 
@@ -44,24 +44,26 @@ trades=data/trade.csv
 
 ## 2. 直接用 CSV 验证解析结果
 
-沿用上面的 `orders` 和 `trades` 变量。两个选项分别导出委托和成交撤单明细，保持各自输入顺序，无需修改代码。
+沿用上面的 `orders` 和 `trades` 变量，先导出明细，再用 Python 3 对照原始文件。两个脚本只用标准库，以 UTF-8 读取 CSV。
 
 ```sh
 ./build/jq_inspect "$orders" "$trades" --trace-orders > build/order_trace.csv
 ./build/jq_inspect "$orders" "$trades" --trace-trades > build/trade_trace.csv
+python3 tools/compare_order.py "$orders" build/order_trace.csv
+python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 ```
 
-先看行数，再按列核对。明细只保留业务字段，并做单位换算，直接比较两个 CSV 文件的字节会看到列序和格式差异。
+脚本按原始记录顺序逐行比较，按列名取两份 CSV 的共有字段，允许列顺序不同。成功时打印行数和参与比较的字段，发现不同时报告第一处差异。退出码为 0 表示相同，1 表示有差异，2 表示参数或文件格式错误。
 
 | 检查项 | 预期关系 |
 | --- | --- |
 | 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
 | 序号与时间 | 同一输入行的 `channelNo`、`ApplSeqNum`、`sequenceNo` 和 `clockAtArrival` 数值应一致。`TransactTime` 和提供的 `SecurityID` 保留原文 |
-| 价格与数量 | `Price=102500` 和 `Price=10.2500` 都对应 `Price_e4=102500`，`TradePrice_e4` 同理。`100.00` 股对应整数 `100` |
-| 委托类型 | `Side`、`OrdType` 与原数据对应，小写 `u` 统一输出为 `U` |
-| 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。仅 `F` 增加累计成交笔数、股数和金额，`4` 保持这三项不变 |
+| 价格与数量 | 原始 `Price=150300` 对应导出的 `Price=15.03` 元，`TradePrice` 同理。`100.00` 股对应整数 `100`。脚本按精确数值比较 |
+| 委托类型 | `Side`、`OrdType` 与原数据对应，原始 `OrderType` 也与导出的 `OrdType` 比较。小写 `u` 统一输出为 `U` |
+| 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。Trade 明细附带 `nts`（累计成交笔数）、`cvl`（累计成交股数）和 `cto`（累计成交额，单位元），仅 `F` 增加这三项 |
 
-样例第一笔成交自身的 `ApplSeqNum` 是 104，买卖委托号分别是 101 和 103。导出的 `TradePrice_e4` 应为 102500，`TradeQty` 应为 100，`turnover_yuan` 应为 1025.0000。用电子表格查看时，把证券代码、序号和时间列设为文本，避免丢失前导零或末位数字。
+价格和成交额以十进制元输出，至少保留两位小数。第三、四位有非零值时保留精度。样例第一笔成交的 `ApplSeqNum` 是 104，`TradePrice` 为 10.25，`TradeQty` 为 100，`cto` 为 1025.00。用电子表格查看时，把证券代码、序号和时间列设为文本，避免丢失前导零或末位数字。
 
 ## 3. 调试
 
@@ -87,7 +89,7 @@ if (order.channelNo == 2011 && order.ApplSeqNum == 101) {
     std::cerr << location()
               << "ApplSeqNum=" << order.ApplSeqNum
               << " Side=" << static_cast<char>(order.Side)
-              << " Price_e4=" << order.Price
+              << " Price_raw=" << order.Price
               << " OrderQty=" << order.OrderQty << '\n';
 }
 ```
@@ -133,7 +135,7 @@ quit
 | 内容 | 委托文件 | 成交撤单文件 | 解析约定 |
 | --- | --- | --- | --- |
 | 源序号 | `sequenceNo` | `sequenceNo` | 保留源序号，两表的编号范围待核对 |
-| 到达时间 | `clockAtArrival` | `clockAtArrival` | 保留 16 位整数，暂按微秒解释 |
+| 到达时间 | `clockAtArrival` | `clockAtArrival` | 保留非负整数值，暂按微秒解释 |
 | 交易所时间 | `TransactTime` | `TransactTime` | 必填，保留原文和精度。暂不猜测时间编码 |
 | 证券代码 | `SecurityID` | `SecurityID` | 可选字符串，保留前导零。如有此列，每行必须有值，两个文件中出现的代码必须一致 |
 | 消息记录号 | `ApplSeqNum` | `ApplSeqNum` | 两表均为本条消息的正整数记录号。委托表上同时作为委托号 |
@@ -146,7 +148,7 @@ quit
 
 以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。例子中第一笔成交的 `sequenceNo=4`，`ApplSeqNum=104`，买卖委托分别是 101 和 103。同频道归并看 104，查原单用 101 和 103。
 
-价格文本中的小数点决定输入单位。整数 `10` 按 N13(4) 解释为 0.0010 元，10 元应写为 `100000` 或 `10.0`。用一笔已知成交核对真实 CSV 的价格单位。
+实际的 Order 和 Trade CSV 使用 N13(4) 原始整数，例如 `150300` 表示 15.03 元，与参考快照价格的单位对应。读取器也接受带小数点的元数值。10 元可写成 `100000` 或 `10.0`。
 
 股票成交量的业务单位是股。深交所原始 Binary 协议的 `Qty` 为 N15(2)，100 股直接导出为原始整数时写作 `10000`。当前解析要求 CSV 数量已经换算成股。只累计 `ExecType=F` 的数量和金额。
 
@@ -169,4 +171,4 @@ quit
 | `bp1…5` / `ap1…5` | 买卖五档价格 | 非空档买价递减、卖价递增，1 档最优 |
 | `bs1…5` / `as1…5` | 各档可见委托总量 | 找一笔同价格的部分撤单，确认对应价格聚合量减少的数值，区别股数与订单笔数 |
 
-`trade_trace.csv` 的 `trades`、`volume_shares`、`turnover_yuan` 可分别与 `nts`、`cvl`、`cto` 比较。若快照从连续竞价开始且首行已有成交累计，核对时需要把开盘集合竞价的成交计入，并按同一事件边界比较。若 `cto` 以元存储，可直接比较金额数值。撤单只计入 `cancels`。
+按同一事件边界对照 `trade_trace.csv` 和快照的 `nts`、`cvl`、`cto`。两边的成交额都以元表示。若快照从连续竞价开始且首行已有成交累计，核对时需要把开盘集合竞价的成交计入。

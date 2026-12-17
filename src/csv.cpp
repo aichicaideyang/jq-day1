@@ -193,9 +193,8 @@ Event Reader::parse() const {
         row.sequenceNo = sequence(c.sequenceNo);
         row.ApplSeqNum = sequence(c.ApplSeqNum);
         row.channelNo = parse_integer<Channel>(field(c.channelNo), c.channelNo.name);
-        const auto raw = field(c.clockAtArrival);
-        if (raw.size() != 16) invalid(c.clockAtArrival.name, "expected 16 digits for arrival microseconds");
-        row.clockAtArrival = static_cast<std::int64_t>(parse_integer<std::uint64_t>(raw, c.clockAtArrival.name));
+        row.clockAtArrival = parse_integer<std::int64_t>(field(c.clockAtArrival), c.clockAtArrival.name);
+        if (row.clockAtArrival < 0) invalid(c.clockAtArrival.name, "must be nonnegative");
         row.TransactTime = text(c.TransactTime);
         if (c.SecurityID.present()) row.SecurityID = text(c.SecurityID);
     };

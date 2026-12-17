@@ -89,8 +89,8 @@ void precision(const Path& path) {
     write_csv(path, "sequenceNo,clockAtArrival,channelNo,ApplSeqNum,TransactTime,Side,Price,OrderQty,OrdType,Extra\n"
                     "9007199254740993,9999999999999999,0,9007199254740995,093000123,1,0.0107,1.00,2,ignored\n"
                     "9007199254740994,9999999999999999,0,9007199254740996,093000123,1,107,1,2,ignored\n"
-                    "9007199254740995,9999999999999999,0,9007199254740997,093000123,1,922337203685477.5807,1,2,ignored\n"
-                    "9007199254740996,9999999999999999,0,9007199254740998,093000123,1,9223372036854775807,1,2,ignored\n");
+                    "9007199254740995,999999999999999,0,9007199254740997,093000123,1,922337203685477.5807,1,2,ignored\n"
+                    "9007199254740996,99999999999999999,0,9007199254740998,093000123,1,9223372036854775807,1,2,ignored\n");
     {
         Reader reader(path, Input::Orders);
         const auto order = std::get<Order>(reader.next().value());
@@ -100,10 +100,12 @@ void precision(const Path& path) {
               order.Price == 107 && order.OrderQty == 1, "lost order metadata or price precision");
         check(std::get<Order>(reader.next().value()).Price == order.Price,
               "integer and decimal prices decoded differently");
-        check(std::get<Order>(reader.next().value()).Price == std::numeric_limits<Price>::max(),
-              "largest representable decimal price changed");
-        check(std::get<Order>(reader.next().value()).Price == std::numeric_limits<Price>::max(),
-              "largest representable integer price changed");
+        const auto decimal = std::get<Order>(reader.next().value());
+        const auto raw = std::get<Order>(reader.next().value());
+        check(decimal.Price == std::numeric_limits<Price>::max() &&
+              decimal.clockAtArrival == 999999999999999LL, "lost decimal price or short arrival time");
+        check(raw.Price == std::numeric_limits<Price>::max() &&
+              raw.clockAtArrival == 99999999999999999LL, "lost integer price or long arrival time");
     }
     write_csv(path, "sequenceNo,clockAtArrival,ExecType,TradePrice,TradeQty,BidApplSeqNum,OfferApplSeqNum,"
                     "TransactTime,ApplSeqNum,channelNo\n"
@@ -194,8 +196,8 @@ void malformed_fields(const Path& path) {
         }
         bad("sequenceNo", "0");
         bad("sequenceNo", "18446744073709551616");
-        bad("clockAtArrival", "165525660012345");
-        bad("clockAtArrival", "16552566001234567");
+        bad("clockAtArrival", "-1");
+        bad("clockAtArrival", "9223372036854775808");
         bad("clockAtArrival", "165525660012345X");
         bad("channelNo", "-1");
         bad("channelNo", "4294967296");

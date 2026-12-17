@@ -13,9 +13,9 @@ namespace {
 enum class Trace { None, Orders, Trades };
 
 struct Totals {
-    std::int64_t orders = 0;
-    std::int64_t trades = 0;
-    std::int64_t cancels = 0;
+    std::uint64_t orders = 0;
+    std::uint64_t trades = 0;
+    std::uint64_t cancels = 0;
     std::int64_t volume = 0;
     std::int64_t turnover_e4 = 0;
     std::string security;
@@ -23,30 +23,25 @@ struct Totals {
 
 constexpr auto max_total = std::numeric_limits<std::int64_t>::max();
 
-void increment(std::int64_t& count) {
-    if (count == max_total) throw std::overflow_error("event count overflow");
-    ++count;
-}
-
 void apply(const jq::Trade& trade, Totals& totals) {
     if (trade.ExecType == jq::ExecutionType::Cancel) {
-        increment(totals.cancels);
+        ++totals.cancels;
         return;
     }
-    // Price and quantity are positive. Check the product and sum together.
-    if (trade.TradeQty > max_total - totals.volume)
-        throw std::overflow_error("volume_shares overflow");
+    // Each trade adds at least as many fixed-point amount units as shares.
+    // The check on turnover therefore also bounds the volume sum.
     if (trade.TradePrice > (max_total - totals.turnover_e4) / trade.TradeQty)
         throw std::overflow_error("turnover overflow");
-    increment(totals.trades);
+    ++totals.trades;
     totals.volume += trade.TradeQty;
     totals.turnover_e4 += trade.TradePrice * trade.TradeQty;
 }
 
 void write_yuan(std::ostream& output, std::int64_t amount_e4) {
-    const auto fraction = std::to_string(amount_e4 % jq::price_units_per_yuan);
-    output << amount_e4 / jq::price_units_per_yuan << '.'
-           << std::string_view("0000").substr(fraction.size()) << fraction;
+    auto fraction = std::to_string(amount_e4 % jq::price_units_per_yuan);
+    fraction.insert(0, 4 - fraction.size(), '0');
+    while (fraction.size() > 2 && fraction.back() == '0') fraction.pop_back();
+    output << amount_e4 / jq::price_units_per_yuan << '.' << fraction;
 }
 
 void write_text(std::string_view text) {
@@ -82,12 +77,13 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
         try {
             if (const auto* order = std::get_if<jq::Order>(&*event)) {
                 check_security(order->SecurityID, totals);
-                increment(totals.orders);
+                ++totals.orders;
                 if (trace == Trace::Orders) {
                     trace_metadata(*order);
                     std::cout << static_cast<char>(order->Side) << ','
-                              << static_cast<char>(order->OrdType) << ',' << order->Price << ','
-                              << order->OrderQty << '\n';
+                              << static_cast<char>(order->OrdType) << ',';
+                    write_yuan(std::cout, order->Price);
+                    std::cout << ',' << order->OrderQty << '\n';
                 }
             } else {
                 const auto& trade = std::get<jq::Trade>(*event);
@@ -96,8 +92,9 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 if (trace == Trace::Trades) {
                     trace_metadata(trade);
                     std::cout << static_cast<char>(trade.ExecType) << ','
-                              << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ','
-                              << trade.TradePrice << ',' << trade.TradeQty << ','
+                              << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ',';
+                    write_yuan(std::cout, trade.TradePrice);
+                    std::cout << ',' << trade.TradeQty << ','
                               << totals.trades << ',' << totals.volume << ',';
                     write_yuan(std::cout, totals.turnover_e4);
                     std::cout << '\n';
@@ -127,10 +124,9 @@ int main(int argc, char** argv) {
         if (trace != Trace::None) {
             std::cout << "SecurityID,channelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
             if (trace == Trace::Orders) {
-                std::cout << "Side,OrdType,Price_e4,OrderQty\n";
+                std::cout << "Side,OrdType,Price,OrderQty\n";
             } else {
-                std::cout << "ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice_e4,TradeQty,"
-                             "trades,volume_shares,turnover_yuan\n";
+                std::cout << "ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice,TradeQty,nts,cvl,cto\n";
             }
         }
         inspect(orders, totals, trace);
