@@ -17,10 +17,10 @@ cmake --build build --parallel
 预期输出如下。
 
 ```text
-orders=4 trades=2 cancels=2 volume_shares=300 turnover_fen=307300
+orders=4 trades=2 cancels=2 volume_shares=300 turnover_yuan=3073.0000
 ```
 
-`fen` 表示人民币的分。样例中两笔成交分别为 10.25 元 × 100 股和 10.24 元 × 200 股，合计 3073.00 元，即 307300 分。两笔撤单只增加 `cancels`。
+样例中两笔成交分别为 10.25 元 × 100 股和 10.24 元 × 200 股，合计 3073.00 元。成交额以元输出，固定保留四位小数。两笔撤单只增加 `cancels`。
 
 需要运行自动测试时，执行 `ctest --test-dir build --output-on-failure`。测试使用仓库自带的合成数据。换用真实文件时，保留 `tests/smoke/` 和 CMake 中的预期结果。
 
@@ -57,11 +57,11 @@ trades=data/trade.csv
 | --- | --- |
 | 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
 | 序号与时间 | 同一输入行的 `channelNo`、`ApplSeqNum`、`sequenceNo` 和 `clockAtArrival` 数值应一致。`TransactTime` 和提供的 `SecurityID` 保留原文 |
-| 价格与数量 | `Price=10.2500` 对应 `Price_fen=1025`，`TradePrice` 同样换算。`100.00` 股对应整数 `100` |
+| 价格与数量 | `Price=102500` 和 `Price=10.2500` 都对应 `Price_e4=102500`，`TradePrice_e4` 同理。`100.00` 股对应整数 `100` |
 | 委托类型 | `Side`、`OrdType` 与原数据对应，小写 `u` 统一输出为 `U` |
 | 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。仅 `F` 增加累计成交笔数、股数和金额，`4` 保持这三项不变 |
 
-样例第一笔成交自身的 `ApplSeqNum` 是 104，买卖委托号分别是 101 和 103。导出的 `TradePrice_fen` 应为 1025，`TradeQty` 应为 100，`turnover_fen` 应为 102500。用电子表格查看时，把证券代码、序号和时间列设为文本，避免丢失前导零或末位数字。
+样例第一笔成交自身的 `ApplSeqNum` 是 104，买卖委托号分别是 101 和 103。导出的 `TradePrice_e4` 应为 102500，`TradeQty` 应为 100，`turnover_yuan` 应为 1025.0000。用电子表格查看时，把证券代码、序号和时间列设为文本，避免丢失前导零或末位数字。
 
 ## 3. 调试
 
@@ -87,7 +87,7 @@ if (order.channelNo == 2011 && order.ApplSeqNum == 101) {
     std::cerr << location()
               << "ApplSeqNum=" << order.ApplSeqNum
               << " Side=" << static_cast<char>(order.Side)
-              << " Price_fen=" << order.Price
+              << " Price_e4=" << order.Price
               << " OrderQty=" << order.OrderQty << '\n';
 }
 ```
@@ -110,7 +110,7 @@ cmake --build build-debug --target jq_inspect --parallel
 lldb -- ./build-debug/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv
 ```
 
-进入 LLDB 后逐行输入。样例会在 `return order;` 处停下，应看到委托号 101 和价格 1025 分。
+进入 LLDB 后逐行输入。样例会在 `return order;` 处停下，应看到委托号 101 和价格 102500（10.2500 元）。
 
 ```text
 breakpoint set -f csv.cpp -p "return order;" -c "order.ApplSeqNum == 101"
@@ -140,13 +140,15 @@ quit
 | 原委托引用 | — | `BidApplSeqNum`、`OfferApplSeqNum` | 成交时两侧均为正数，撤单时仅被撤一侧为正数，另一侧填 0 |
 | 类型 | `OrdType`，兼容 `OrderType` | `ExecType` | 委托 1 市价、2 限价、U 本方最优，兼容小写 u。成交 F，撤销 4 |
 | 方向 | `Side` | 由委托引用确定 | 1 买，2 卖 |
-| 价格 | `Price` | `TradePrice` | 暂按元读取，按十进制精确转为整数分，10.2500 记为 1025。撤单的价格不参与成交额累计 |
+| 价格 | `Price` | `TradePrice` | 内部以万分之一元存储。整数文本按 N13(4) 原值读取，带小数点的文本按元精确转换。撤单的价格不参与成交额累计 |
 | 数量 | `OrderQty` | `TradeQty` | 暂按股读取，100 和 100.00 均为 100 股，非整股报错 |
 | 频道 | `channelNo` | `channelNo` | 必填，32 位无符号整数 |
 
 以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。例子中第一笔成交的 `sequenceNo=4`，`ApplSeqNum=104`，买卖委托分别是 101 和 103。同频道归并看 104，查原单用 101 和 103。
 
-股票成交量的业务单位是股。深交所原始 Binary 协议的 `Qty` 为 N15(2)，逐笔价格为 N13(4)。若 CSV 直接导出了原始整数，100 股和 10.25 元会分别写作 10000 和 102500。上表假设 CSV 已解码，务必先用已知成交或者截至同一时点的累计成交量和金额验证缩放。只累计 `ExecType=F` 的数量和金额。比较前将参考金额统一成分。
+价格文本中的小数点决定输入单位。整数 `10` 按 N13(4) 解释为 0.0010 元，10 元应写为 `100000` 或 `10.0`。用一笔已知成交核对真实 CSV 的价格单位。
+
+股票成交量的业务单位是股。深交所原始 Binary 协议的 `Qty` 为 N15(2)，100 股直接导出为原始整数时写作 `10000`。当前解析要求 CSV 数量已经换算成股。只累计 `ExecType=F` 的数量和金额。
 
 参考深交所《[Binary 行情数据接口规范 Ver1.17](https://www.szse.cn/marketServices/technicalservice/interface/P020250328368568358456.pdf)》第 4.5.5、4.5.6、5.1、5.3 节，以及《[新一代交易系统 FAQ](https://www.szse.cn/marketServices/technicalservice/introduce/P020180328467244590967.pdf#page=45)》第三部分第 14 问。
 
@@ -158,7 +160,7 @@ quit
 
 | 快照列 | 候选含义 | 现场验证方法 |
 | --- | --- | --- |
-| `caa` | `clockAtArrival` | 比较同一消息的到达时间，核对数量级及是否逐位相同 |
+| `caa` | 触发该快照的 Order 或 Trade 的 `clockAtArrival` | 核对同一条触发消息的时间值 |
 | `secid` | 证券标识 | 换标的核对，注意内部编号、市场前缀和前导零 |
 | `sno` / `asn` | `sequenceNo` / 消息自身的 `ApplSeqNum` | 选两个序号明显不同的成交、撤单和新增委托。检查是否指向同一条输入，或为快照单独编号 |
 | `tst` | `TransactTime` 或快照采样时间 | 检查同毫秒多笔成交和无成交的时段，比较是否落在固定时间间隔 |
@@ -167,4 +169,4 @@ quit
 | `bp1…5` / `ap1…5` | 买卖五档价格 | 非空档买价递减、卖价递增，1 档最优 |
 | `bs1…5` / `as1…5` | 各档可见委托总量 | 找一笔同价格的部分撤单，确认对应价格聚合量减少的数值，区别股数与订单笔数 |
 
-`trade_trace.csv` 的 `trades`、`volume_shares`、`turnover_fen` 可分别与 `nts`、`cvl`、`cto` 比较。核对前要确认输入覆盖当日从开盘起的全部记录，且在同频道内按消息记录号递增。撤单计入 `cancels`，不增加成交笔数、股数或金额。
+`trade_trace.csv` 的 `trades`、`volume_shares`、`turnover_yuan` 可分别与 `nts`、`cvl`、`cto` 比较。若快照从连续竞价开始且首行已有成交累计，核对时需要把开盘集合竞价的成交计入，并按同一事件边界比较。若 `cto` 以元存储，可直接比较金额数值。撤单只计入 `cancels`。

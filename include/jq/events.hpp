@@ -11,7 +11,7 @@ namespace jq {
 enum class OrderType : char { Market = '1', Limit = '2', OwnBest = 'U' };
 enum class ExecutionType : char { Trade = 'F', Cancel = '4' };
 
-// The member names mirror the source columns. Prices are integer fen and
+// The member names mirror the source columns. Prices use N13(4), and
 // quantities are shares. TransactTime keeps the source text at full precision.
 struct Order {
     Seq sequenceNo{};

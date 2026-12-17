@@ -4,7 +4,8 @@
 
 namespace jq {
 
-using Price = std::int64_t;  // fen per share
+using Price = std::int64_t;  // 10^-4 yuan per share, SZSE N13(4)
+inline constexpr Price price_units_per_yuan = 10'000;
 using Qty = std::int64_t;    // shares
 using OrderId = std::uint64_t;
 using Seq = std::uint64_t;

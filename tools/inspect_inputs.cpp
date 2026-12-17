@@ -17,7 +17,7 @@ struct Totals {
     std::int64_t trades = 0;
     std::int64_t cancels = 0;
     std::int64_t volume = 0;
-    std::int64_t turnover = 0;
+    std::int64_t turnover_e4 = 0;
     std::string security;
 };
 
@@ -36,11 +36,17 @@ void apply(const jq::Trade& trade, Totals& totals) {
     // Price and quantity are positive. Check the product and sum together.
     if (trade.TradeQty > max_total - totals.volume)
         throw std::overflow_error("volume_shares overflow");
-    if (trade.TradePrice > (max_total - totals.turnover) / trade.TradeQty)
-        throw std::overflow_error("turnover_fen overflow");
+    if (trade.TradePrice > (max_total - totals.turnover_e4) / trade.TradeQty)
+        throw std::overflow_error("turnover overflow");
     increment(totals.trades);
     totals.volume += trade.TradeQty;
-    totals.turnover += trade.TradePrice * trade.TradeQty;
+    totals.turnover_e4 += trade.TradePrice * trade.TradeQty;
+}
+
+void write_yuan(std::ostream& output, std::int64_t amount_e4) {
+    const auto fraction = std::to_string(amount_e4 % jq::price_units_per_yuan);
+    output << amount_e4 / jq::price_units_per_yuan << '.'
+           << std::string_view("0000").substr(fraction.size()) << fraction;
 }
 
 void write_text(std::string_view text) {
@@ -92,7 +98,9 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                     std::cout << static_cast<char>(trade.ExecType) << ','
                               << trade.BidApplSeqNum << ',' << trade.OfferApplSeqNum << ','
                               << trade.TradePrice << ',' << trade.TradeQty << ','
-                              << totals.trades << ',' << totals.volume << ',' << totals.turnover << '\n';
+                              << totals.trades << ',' << totals.volume << ',';
+                    write_yuan(std::cout, totals.turnover_e4);
+                    std::cout << '\n';
                 }
             }
         } catch (const std::exception& error) {
@@ -119,10 +127,10 @@ int main(int argc, char** argv) {
         if (trace != Trace::None) {
             std::cout << "SecurityID,channelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
             if (trace == Trace::Orders) {
-                std::cout << "Side,OrdType,Price_fen,OrderQty\n";
+                std::cout << "Side,OrdType,Price_e4,OrderQty\n";
             } else {
-                std::cout << "ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice_fen,TradeQty,"
-                             "trades,volume_shares,turnover_fen\n";
+                std::cout << "ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice_e4,TradeQty,"
+                             "trades,volume_shares,turnover_yuan\n";
             }
         }
         inspect(orders, totals, trace);
@@ -131,7 +139,9 @@ int main(int argc, char** argv) {
         auto& summary = trace != Trace::None ? std::cerr : std::cout;
         summary << "orders=" << totals.orders << " trades=" << totals.trades
                 << " cancels=" << totals.cancels << " volume_shares=" << totals.volume
-                << " turnover_fen=" << totals.turnover << '\n';
+                << " turnover_yuan=";
+        write_yuan(summary, totals.turnover_e4);
+        summary << '\n';
         if (!summary.flush()) throw std::runtime_error("summary write error");
     } catch (const std::exception& error) {
         std::cerr << "jq_inspect: " << error.what() << '\n';

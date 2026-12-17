@@ -51,6 +51,16 @@ std::int64_t parse_decimal(std::string_view value, std::string_view name, unsign
     return result;
 }
 
+Price parse_price(std::string_view value, std::string_view name) {
+    // Integers already use the N13(4) scale. A decimal point denotes yuan.
+    if (value.find('.') == value.npos) {
+        const auto raw = parse_integer<Price>(value, name);
+        if (raw < 0) invalid(name, "expected a nonnegative price");
+        return raw;
+    }
+    return parse_decimal(value, name, 4);
+}
+
 Side parse_side(std::string_view value) {
     if (value == "1") return Side::Buy;
     if (value == "2") return Side::Sell;
@@ -194,16 +204,12 @@ Event Reader::parse() const {
         if (qty <= 0) invalid(column.name, "must be positive");
         return qty;
     };
-    const auto price = [&](const Column& column) {
-        return parse_decimal(field(column), column.name, 2);
-    };
-
     if (input_ == Input::Orders) {
         Order order;
         metadata(order);
         order.Side = parse_side(field(c.Side));
         order.OrdType = parse_order_type(field(c.OrdType), c.OrdType.name);
-        order.Price = price(c.Price);
+        order.Price = parse_price(field(c.Price), c.Price.name);
         order.OrderQty = quantity(c.OrderQty);
         if (order.OrdType == OrderType::Limit && order.Price <= 0)
             invalid(c.Price.name, "limit orders require a positive price");
@@ -214,7 +220,7 @@ Event Reader::parse() const {
     metadata(trade);
     trade.BidApplSeqNum = parse_integer<OrderId>(field(c.BidApplSeqNum), c.BidApplSeqNum.name);
     trade.OfferApplSeqNum = parse_integer<OrderId>(field(c.OfferApplSeqNum), c.OfferApplSeqNum.name);
-    trade.TradePrice = price(c.TradePrice);
+    trade.TradePrice = parse_price(field(c.TradePrice), c.TradePrice.name);
     trade.TradeQty = quantity(c.TradeQty);
     if (field(c.ExecType) == "F") {
         trade.ExecType = ExecutionType::Trade;
