@@ -4,41 +4,22 @@
 
 ## 1. 编译和运行
 
-需要 CMake 3.20 或更新版本和支持 C++20 的编译器。以下命令都从 `jq-day1` 根目录执行，适用于 Linux 和 macOS 上的 Make 或 Ninja 构建。
-
-### 第一次用合成样例跑通
+需要 CMake 3.20 或更新版本和支持 C++20 的编译器。以下命令都从 `jq-day1` 根目录执行，适用于 Linux 和 macOS 上的 Make 或 Ninja 构建。把 `orders` 和 `trades` 路径替换为同一天、同一标的的委托 CSV 和成交撤单 CSV。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-./build/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv
-```
-
-预期输出如下。
-
-```text
-orders=4 trades=2 cancels=2 volume_shares=300 turnover_yuan=3073.00
-```
-
-样例中两笔成交分别为 10.25 元 × 100 股和 10.24 元 × 200 股，合计 3073.00 元。两笔撤单只增加 `cancels`。
-
-需要运行自动测试时，执行 `ctest --test-dir build --output-on-failure`。测试使用仓库自带的合成数据。换用真实文件时，保留 `tests/smoke/` 和 CMake 中的预期结果。
-
-### 运行真实数据
-
-第一个参数是委托文件，第二个参数是成交撤单文件。每次运行一个标的。把下面两行路径换成实际文件位置即可。
-
-```sh
 orders=data/order.csv
 trades=data/trade.csv
 ./build/jq_inspect "$orders" "$trades"
 ```
 
+汇总中的 `orders`、`trades`、`cancels` 分别统计委托、成交和撤单记录。`volume_shares` 以股计，`turnover_yuan` 以元计。
+
 | 你做了什么 | 接下来执行什么 |
 | --- | --- |
 | 换数据、调整命令行参数 | 直接运行 `./build/jq_inspect` 并传入两个文件路径 |
 | 修改 `.cpp`、`.hpp` 或增加日志 | `cmake --build build --target jq_inspect --parallel`，然后重新运行 |
-| 修改测试代码 | `cmake --build build --parallel`，然后运行 CTest |
 | 修改 `CMakeLists.txt` | 执行构建命令，Make 或 Ninja 会按需重新配置 |
 | 想打断点 | 按第 3 节创建单独的 `build-debug` 目录 |
 
@@ -63,18 +44,17 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 | 委托类型 | `Side`、`OrderType` 与原数据对应。小写 `u` 统一输出为 `U` |
 | 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。Trade 明细附带 `nts`（累计成交笔数）、`cvl`（累计成交股数）和 `cto`（累计成交额，单位元），仅 `F` 增加这三项 |
 
-`cto` 以元输出，累计金额在展示时四舍五入到两位小数。样例第一笔成交的 `ApplSeqNum` 是 104，`TradePrice` 为 `102500`，`TradeQty` 为 `100`，`cto` 为 `1025.00`。用电子表格查看时，把长序号和时间列设为文本，避免丢失末位数字。
+假设第一笔成交的 `TradePrice` 为 `102500`，`TradeQty` 为 `100`，则 `cto` 为 `1025.00` 元。累计金额在展示时四舍五入到两位小数。累计字段按第 5 节与参考 Snapshot 对照。用电子表格查看时，把长序号和时间列设为文本，避免丢失末位数字。
 
 ## 3. 调试
 
 ### 定位一条记录
 
-合成样例的第一笔委托来自频道 2011，委托号为 101。下面将明细和日志分别保存，显示表头和第一条记录。
+将委托明细和日志分别保存，查看表头、第一条记录及汇总。
 
 ```sh
-./build/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv \
-    --trace-orders > build/sample_orders.csv 2> build/order.log
-head -n 2 build/sample_orders.csv
+./build/jq_inspect "$orders" "$trades" --trace-orders > build/debug_orders.csv 2> build/order.log
+head -n 2 build/debug_orders.csv
 cat build/order.log
 ```
 
@@ -82,7 +62,7 @@ cat build/order.log
 
 ### 只打印指定委托的日志
 
-在 [src/csv.cpp](src/csv.cpp) 顶部加上 `#include <iostream>`，在 `Reader::parse()` 的 `return order;` 前临时插入以下代码。使用自己的数据时，替换频道号和委托号。
+在 `src/csv.cpp` 顶部加上 `#include <iostream>`，在 `Reader::parse()` 的 `return order;` 前临时插入以下代码。把 `2011` 和 `101` 替换为要查的频道号和委托号。[src/csv.cpp](src/csv.cpp)
 
 ```cpp
 if (order.ChannelNo == 2011 && order.ApplSeqNum == 101) {
@@ -98,7 +78,7 @@ if (order.ChannelNo == 2011 && order.ApplSeqNum == 101) {
 
 ```sh
 cmake --build build --target jq_inspect --parallel
-./build/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv 2> build/debug.log
+./build/jq_inspect "$orders" "$trades" 2> build/debug.log
 cat build/debug.log
 ```
 
@@ -109,10 +89,10 @@ cat build/debug.log
 ```sh
 cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
 cmake --build build-debug --target jq_inspect --parallel
-lldb -- ./build-debug/jq_inspect tests/smoke/sze_order.csv tests/smoke/sze_trade.csv
+lldb -- ./build-debug/jq_inspect "$orders" "$trades"
 ```
 
-进入 LLDB 后逐行输入。样例会在 `return order;` 处停下，应看到委托号 101 和价格 102500（10.2500 元）。
+进入 LLDB 后逐行输入，把条件里的 `101` 换成目标委托号。命中断点后查看该笔委托的编号和价格。
 
 ```text
 breakpoint set -f csv.cpp -p "return order;" -c "order.ApplSeqNum == 101"
@@ -146,7 +126,7 @@ quit
 | 数量 | `OrderQty` | `TradeQty` | 暂按股读取，100 和 100.00 均为 100 股，非整股报错 |
 | 频道 | `ChannelNo` | `ChannelNo` | 必填，32 位无符号整数 |
 
-以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。例子中第一笔成交的 `sequenceNo=4`，`ApplSeqNum=104`，买卖委托分别是 101 和 103。同频道归并看 104，查原单用 101 和 103。
+以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。假设一笔成交的 `sequenceNo=4`、`ApplSeqNum=104`，买卖委托分别是 101 和 103。同频道归并看 104，查原单用 101 和 103。
 
 Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示 15.03 元。参考快照的价格以元表示。当前 `TransactTime` 按纯数字输入处理，例如 `20220615093000000` 或 `93000123`。
 
