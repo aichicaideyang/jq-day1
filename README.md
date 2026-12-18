@@ -1,6 +1,6 @@
 # OBR · 深市主板逐笔订单簿重建
 
-`inspect` 检查原始 CSV，`reconstruct` 从同一天、同一标的的委托和成交撤单 CSV 重建五档快照。连续竞价主动撮合，每笔预测成交都与真实 Trade 核对。最终验收要求输出与参考 CSV 逐字节一致。
+`inspect` 检查原始 CSV，`reconstruct` 从同一天、同一标的的委托和成交撤单 CSV 重建五档快照。连续竞价主动撮合，每笔预测成交都与真实 Trade 核对。连续竞价的 Order 和撤单 Trade 触发 Snapshot，成交 Trade 只更新内部状态。最终验收要求输出与参考 CSV 逐字节一致。
 
 当前版本用于深市主板普通交易日。市价单暂按对手方最优处理，详见第 5 节。创业板历史价格笼子的冻结和解冻尚未实现。
 
@@ -242,7 +242,7 @@ cmp "$reference" "$output"
 ### 回放顺序与交易阶段
 
 - 保留各 CSV 的行序，每次先处理当前两行中 `clockAtArrival` 较早的事件。输出 Snapshot 时，将该事件的 `clockAtArrival` 原样写入 `caa`。
-- 用每条事件的 `TransactTime` 判断交易阶段。开盘和收盘集合竞价按真实 Trade 更新订单簿和成交统计，不输出快照。连续竞价期间主动撮合，第一版每处理完一条 Order 或 Trade 就输出一条快照。
+- 用每条事件的 `TransactTime` 判断交易阶段。开盘和收盘集合竞价按真实 Trade 更新订单簿和成交统计，不输出快照。连续竞价期间，Order 和 `ExecType=4` 的撤单 Trade 处理完后输出 Snapshot，`ExecType=F` 的成交 Trade 只更新订单簿核对状态和成交统计。
 
 [is_continuous](include/jq/matching_engine.hpp) 使用两个左闭右开区间 `[09:30, 11:30)` 和 `[13:00, 14:57)`。例如一笔委托的交易所时间为 `145659999`（14:56:59.999），到达时间为 `14:57:00.001`，仍按连续竞价处理并输出快照。午休保留订单簿及累计值。
 

@@ -36,6 +36,15 @@ void print_event(const jq::Trade& trade) {
               << " TradePrice=" << trade.TradePrice << " TradeQty=" << trade.TradeQty;
 }
 
+bool snapshot_trigger(const jq::Order& order) {
+    return jq::is_continuous(order.TransactTime);
+}
+
+bool snapshot_trigger(const jq::Trade& trade) {
+    return jq::is_continuous(trade.TransactTime) &&
+           trade.ExecType == jq::ExecutionType::Cancel;
+}
+
 int replay(const char* orders, const char* trades, const char* output, jq::MarketMode mode) {
     jq::EventReader reader(orders, trades);
     namespace fs = std::filesystem;
@@ -69,7 +78,7 @@ int replay(const char* orders, const char* trades, const char* output, jq::Marke
                 }
 
                 ++events;
-                if (jq::is_continuous(msg.TransactTime)) {
+                if (snapshot_trigger(msg)) {
                     jq::write_snapshot(out, jq::make_snapshot(msg, engine.book(), engine.stats()));
                     ++snapshots;
                 }
