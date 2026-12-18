@@ -6,7 +6,7 @@
 
 ## 1. 编译和运行
 
-需要 CMake 3.20+ 和支持 C++20 的编译器。对比脚本使用 Python 3.9+ 标准库。以下命令从项目根目录执行，适用于 Linux 和 macOS。输入应包含开盘集合竞价，两个文件内部均已按 `clockAtArrival` 升序排列，假设到达时间唯一。参考文件只供对比使用。
+需要 CMake 3.20+ 和支持 C++20 的编译器。对比脚本使用 Python 3.9+ 标准库。以下命令从项目根目录执行，适用于 Linux 和 macOS。输入应包含开盘集合竞价。两份 CSV 共用一套唯一的 `sequenceNo`，`reconstruct` 读取后统一在内存中排序，文件内的行序不限。参考文件只供对比使用。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -187,7 +187,7 @@ quit
 
 | 内容 | 委托文件 | 成交撤单文件 | 解析约定 |
 | --- | --- | --- | --- |
-| 源序号 | `sequenceNo` | `sequenceNo` | 保留源序号，两表的编号范围待核对 |
+| 源序号 | `sequenceNo` | `sequenceNo` | 两份 CSV 共用的唯一正整数，允许跳号。回放按此列升序 |
 | 到达时间 | `clockAtArrival` | `clockAtArrival` | 保留非负整数值，暂按微秒解释 |
 | 交易所时间 | `TransactTime` | `TransactTime` | 日内时间 `HHMMSSmmm`，按 `uint64_t` 原样读取并导出 |
 | 证券代码 | `SecurityID` | `SecurityID` | `uint32_t`，两份文件的所有记录使用同一证券代码 |
@@ -199,7 +199,7 @@ quit
 | 数量 | `OrderQty` | `TradeQty` | 暂按股读取，100 和 100.00 均为 100 股，非整股报错 |
 | 频道 | `ChannelNo` | `ChannelNo` | 必填，32 位无符号整数 |
 
-以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。后续回放按 `clockAtArrival` 决定两份 CSV 的读取先后。假设一笔成交的 `ApplSeqNum=104`，买卖委托分别是 101 和 103，查原单用 101 和 103。
+以深交所现货集中竞价逐笔行情为准，市价编码 1 只标识市价大类。解析为 `OrderType::Market`，撮合子类型需要其他信息。买卖委托索引在同一交易日、同一频道内对应原委托的 `ApplSeqNum`。原始深交所逐笔委托和成交共用频道内的消息记录号。按单标的过滤后允许跳号。假设一笔成交的 `ApplSeqNum=104`，买卖委托分别是 101 和 103，查原单用 101 和 103。
 
 Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示 15.03 元。参考快照的价格以元表示。`TransactTime` 只含时、分、秒和毫秒，省略前导零。例如 `93001123` 表示 `09:30:01.123`。
 
@@ -217,7 +217,7 @@ Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示
 caa,secid,sno,asn,tst,nts,cvl,cto,lpr,opx,bp5,bp4,bp3,bp2,bp1,ap1,ap2,ap3,ap4,ap5,bs5,bs4,bs3,bs2,bs1,as1,as2,as3,as4,as5
 ```
 
-`compare_snapshot.py` 检查表头，按严格递增的 `caa` 流式对齐。输出缺行、多行、每个字段的差异次数，并报告首处差异的行号和事件编号。对齐行的字段按文本比较，`15.1` 和 `15.10` 会被判为不同。退出码为 0 表示字段相同，1 表示有差异，2 表示输入错误。最后用 `cmp` 检查编码、引号、换行等字节差异。生成文件用逗号分隔、无 BOM、LF 结尾。
+`compare_snapshot.py` 检查表头，按各文件内唯一的 `caa` 对齐。`caa` 逆序时，脚本在内存中按 `caa` 排序，并保留原始行号。输出缺行、多行、每个字段的差异次数，并报告首处差异的行号和事件编号。对齐行的字段按文本比较，`15.1` 和 `15.10` 会被判为不同。退出码为 0 表示字段相同，1 表示有差异，2 表示输入错误。用 `cmp` 检查原文件的行顺序、编码、引号、换行等字节差异。生成文件用逗号分隔、无 BOM、LF 结尾。
 
 ```sh
 python3 tools/compare_snapshot.py "$reference" "$output"
@@ -250,7 +250,7 @@ cmp "$reference" "$output"
 
 ### 回放顺序与交易阶段
 
-- 保留各 CSV 的行序，每次先处理当前两行中 `clockAtArrival` 较早的事件。输出 Snapshot 时，将该事件的 `clockAtArrival` 原样写入 `caa`。
+- 两份 CSV 中的委托、成交和撤单统一按 `sequenceNo` 升序回放，发现重复序号会报错。快照随回放按 `sno` 升序写出。`caa` 取触发消息的原始 `clockAtArrival`，可以逆序。
 - 用每条事件的 `TransactTime` 判断交易阶段。开盘和收盘集合竞价按真实 Trade 更新订单簿和成交统计。连续竞价的 Order 完成撮合和成交统计更新后输出 Snapshot，`ExecType=4` 的撤单 Trade 处理后输出 Snapshot。
 
 [is_continuous](include/jq/matching_engine.hpp) 使用两个左闭右开区间 `[09:30, 11:30)` 和 `[13:00, 14:57)`。例如一笔委托的交易所时间为 `145659999`（14:56:59.999），到达时间为 `14:57:00.001`，仍按连续竞价处理并输出快照。午休保留订单簿及累计值。

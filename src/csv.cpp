@@ -1,5 +1,6 @@
 #include "jq/csv.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <stdexcept>
 #include <system_error>
@@ -54,6 +55,10 @@ OrderType parse_order_type(std::string_view value, std::string_view name) {
     if (value == "2") return OrderType::Limit;
     if (value == "U" || value == "u") return OrderType::OwnBest;
     invalid(name, "expected 1, 2 or U");
+}
+
+Seq sequence_of(const Event& event) {
+    return std::visit([](const auto& message) { return message.sequenceNo; }, event);
 }
 
 } // namespace
@@ -220,17 +225,23 @@ std::optional<Event> Reader::next() {
     }
 }
 
-EventReader::EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades)
-    : orders_(orders, Input::Orders), trades_(trades, Input::Trades),
-      order_(orders_.next()), trade_(trades_.next()) {}
+EventReader::EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades) {
+    const auto read_events = [this](const std::filesystem::path& path, Input input) {
+        Reader reader(path, input);
+        while (auto event = reader.next()) events_.push_back(std::move(*event));
+    };
+    read_events(orders, Input::Orders);
+    read_events(trades, Input::Trades);
+
+    std::ranges::sort(events_, {}, sequence_of);
+    const auto duplicate = std::ranges::adjacent_find(events_, {}, sequence_of);
+    if (duplicate != events_.end())
+        throw std::invalid_argument("duplicate sequenceNo: " + std::to_string(sequence_of(*duplicate)));
+}
 
 std::optional<Event> EventReader::next() {
-    if (!order_ && !trade_) return std::nullopt;
-    if (!trade_ || (order_ && std::get<Order>(*order_).clockAtArrival <
-                              std::get<Trade>(*trade_).clockAtArrival)) {
-        return std::exchange(order_, orders_.next());
-    }
-    return std::exchange(trade_, trades_.next());
+    if (next_event_ == events_.size()) return std::nullopt;
+    return std::move(events_[next_event_++]);
 }
 
 void write_yuan(std::ostream& output, std::int64_t amount_e4) {

@@ -10,7 +10,7 @@
 
 namespace jq {
 
-// Exchange time is HHMMSSmmm. Arrival time controls replay order only.
+// Exchange time has the format HHMMSSmmm and determines the trading phase.
 constexpr bool is_continuous(std::uint64_t time) {
     return (time >= 93'000'000 && time < 113'000'000) ||
            (time >= 130'000'000 && time < 145'700'000);

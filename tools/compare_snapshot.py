@@ -20,6 +20,10 @@ class Row(NamedTuple):
     fields: list[str]
 
 
+class UnorderedCAA(ValueError):
+    pass
+
+
 def rows(source):
     reader = csv.reader(source, strict=True)
     try:
@@ -27,21 +31,29 @@ def rows(source):
         if header != FIELDS:
             raise ValueError(f"{source.name}:1: unexpected snapshot header\n"
                              f"Expected: {','.join(FIELDS)}\nActual:   {','.join(header)}")
-        previous = -1
         for fields in reader:
             if len(fields) != len(FIELDS):
                 raise ValueError(f"{source.name}:{reader.line_num}: expected {len(FIELDS)} fields, "
                                  f"got {len(fields)}")
             if not fields[0].isascii() or not fields[0].isdigit():
                 raise ValueError(f"{source.name}:{reader.line_num}: invalid caa {fields[0]!r}")
-            caa = int(fields[0])
-            if caa <= previous:
-                raise ValueError(f"{source.name}:{reader.line_num}: caa must increase strictly, "
-                                 f"got {caa} after {previous}")
-            previous = caa
-            yield Row(caa, reader.line_num, fields)
+            yield Row(int(fields[0]), reader.line_num, fields)
     except csv.Error as error:
         raise ValueError(f"{source.name}:{reader.line_num}: {error}") from error
+
+
+def rows_by_caa(source, *, reorder=False):
+    records = rows(source)
+    if reorder:
+        records = sorted(records, key=lambda row: row.caa)
+    previous = -1
+    for row in records:
+        if row.caa < previous:
+            raise UnorderedCAA
+        if row.caa == previous:
+            raise ValueError(f"{source.name}:{row.line}: duplicate caa {row.caa}")
+        previous = row.caa
+        yield row
 
 
 def show_first(reference, generated):
@@ -102,7 +114,13 @@ def main():
     try:
         with open(args.reference, encoding="utf-8-sig", newline="") as reference, \
              open(args.generated, encoding="utf-8-sig", newline="") as generated:
-            return compare(rows(reference), rows(generated))
+            try:
+                return compare(rows_by_caa(reference), rows_by_caa(generated))
+            except UnorderedCAA:
+                reference.seek(0)
+                generated.seek(0)
+                return compare(rows_by_caa(reference, reorder=True),
+                               rows_by_caa(generated, reorder=True))
     except (OSError, ValueError) as error:
         print(f"Input error: {error}", file=sys.stderr)
         return 2
