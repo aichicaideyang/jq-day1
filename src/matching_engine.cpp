@@ -19,6 +19,20 @@ std::string describe(const Fill& f) {
            " clockAtArrival=" + std::to_string(f.incoming_caa) + ")";
 }
 
+bool crosses(const Order& order, Price resting_price) {
+    return order.Side == Side::Buy ? resting_price <= order.Price : resting_price >= order.Price;
+}
+
+bool can_fill_entire_order(const Order& order, const auto& opposite) {
+    Qty remaining = order.OrderQty;
+    for (const auto& [price, level] : opposite.levels()) {
+        if (!crosses(order, price)) break;
+        if (level.total_qty >= remaining) return true;
+        remaining -= level.total_qty;
+    }
+    return false;
+}
+
 } // namespace
 
 void TradeStats::update(Price price, Qty qty) {
@@ -35,10 +49,11 @@ void TradeStats::update(Price price, Qty qty) {
 
 void MatchingEngine::match(Order& order, auto& own, auto& opposite) {
     const bool buy = order.Side == Side::Buy;
-    const bool sweep = order.OrderType == OrderType::Market && market_mode_ == MarketMode::Sweep;
+    const bool sweep = order.OrderType == OrderType::Market && order.Price == 0 &&
+                       market_mode_ == MarketMode::Sweep;
     while (order.OrderQty > 0 && !opposite.empty()) {
         const auto& resting = opposite.best_order();
-        if (!sweep && (buy ? order.Price < resting.Price : order.Price > resting.Price)) break;
+        if (!sweep && !crosses(order, resting.Price)) break;
 
         const Qty qty = std::min(order.OrderQty, resting.OrderQty);
         const Fill fill{
@@ -59,34 +74,40 @@ void MatchingEngine::match(Order& order, auto& own, auto& opposite) {
     own.add(order);
 }
 
-void MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
+bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
     if (!is_continuous(order.TransactTime)) {
+        if (is_priced_market_order(order)) return false;
         own.add(order);
-        return;
+        return true;
     }
 
     switch (order.OrderType) {
     case OrderType::Limit:
         break;
     case OrderType::OwnBest:
-        if (own.empty()) return;
+        if (own.empty()) return true;
         order.Price = own.best_price();
         break;
     case OrderType::Market:
-        // In OppositeBest mode, the price is fixed at entry.
-        if (market_mode_ == MarketMode::OppositeBest) {
-            if (opposite.empty()) return;
+        if (is_priced_market_order(order)) {
+            if (!can_fill_entire_order(order, opposite)) {
+                auto& cancelled = order.Side == Side::Buy ? cancelled_bids_ : cancelled_asks_;
+                cancelled.emplace(order.ApplSeqNum, order.OrderQty);
+                return false;
+            }
+        } else if (market_mode_ == MarketMode::OppositeBest) {
+            if (opposite.empty()) return true;
             order.Price = opposite.best_price();
         }
         break;
     }
     match(order, own, opposite);
+    return true;
 }
 
-void MatchingEngine::process(Order order) {
-    if (is_priced_market_order(order)) return;
-    if (order.Side == Side::Buy) submit(order, book_.bids, book_.asks);
-    else submit(order, book_.asks, book_.bids);
+bool MatchingEngine::process(Order order) {
+    if (order.Side == Side::Buy) return submit(order, book_.bids, book_.asks);
+    return submit(order, book_.asks, book_.bids);
 }
 
 void MatchingEngine::confirm_fill(const Trade& trade) {
@@ -101,8 +122,20 @@ void MatchingEngine::confirm_fill(const Trade& trade) {
 
 void MatchingEngine::process(const Trade& trade) {
     if (trade.ExecType == ExecutionType::Cancel) {
-        if (trade.BidApplSeqNum) book_.bids.reduce(trade.BidApplSeqNum, trade.TradeQty);
-        else book_.asks.reduce(trade.OfferApplSeqNum, trade.TradeQty);
+        const bool buy = trade.BidApplSeqNum != 0;
+        const auto id = buy ? trade.BidApplSeqNum : trade.OfferApplSeqNum;
+        auto& cancelled = buy ? cancelled_bids_ : cancelled_asks_;
+        if (const auto it = cancelled.find(id); it != cancelled.end()) {
+            if (it->second != trade.TradeQty)
+                throw std::runtime_error("cancel quantity mismatch for order " + std::to_string(id) +
+                                         ", expected " + std::to_string(it->second) +
+                                         ", actual " + std::to_string(trade.TradeQty));
+            cancelled.erase(it);
+        } else if (buy) {
+            book_.bids.reduce(id, trade.TradeQty);
+        } else {
+            book_.asks.reduce(id, trade.TradeQty);
+        }
         return;
     }
 

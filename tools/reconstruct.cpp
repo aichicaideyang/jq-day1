@@ -57,11 +57,12 @@ void write_fill_trace(std::ostream& out, const jq::Fill& fill, const jq::TradeSt
     out << '\n';
 }
 
-bool snapshot_trigger(const jq::Order& order) {
-    return jq::is_continuous(order.TransactTime) && !jq::is_priced_market_order(order);
+bool process_event(jq::MatchingEngine& engine, const jq::Order& order) {
+    return engine.process(order) && jq::is_continuous(order.TransactTime);
 }
 
-bool snapshot_trigger(const jq::Trade& trade) {
+bool process_event(jq::MatchingEngine& engine, const jq::Trade& trade) {
+    engine.process(trade);
     return jq::is_continuous(trade.TransactTime) &&
            trade.ExecType == jq::ExecutionType::Cancel;
 }
@@ -106,10 +107,11 @@ int replay(const char* orders, const char* trades, const char* output,
         while (auto event = reader.next()) {
             std::visit([&](const auto& msg) {
                 if (events == 0) security = msg.SecurityID;
+                bool emit_snapshot;
                 try {
                     if (msg.SecurityID != security)
                         throw std::invalid_argument("expected a single SecurityID");
-                    engine.process(msg);
+                    emit_snapshot = process_event(engine, msg);
                 } catch (const std::exception&) {
                     print_event(msg);
                     std::cerr << "\n  clockAtArrival=" << msg.clockAtArrival
@@ -120,7 +122,7 @@ int replay(const char* orders, const char* trades, const char* output,
                 }
 
                 ++events;
-                if (snapshot_trigger(msg)) {
+                if (emit_snapshot) {
                     jq::write_snapshot(out, jq::make_snapshot(msg, engine.book(), engine.stats()));
                     ++snapshots;
                 }

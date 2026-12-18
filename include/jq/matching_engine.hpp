@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <unordered_map>
 #include <utility>
 
 namespace jq {
@@ -50,7 +51,7 @@ public:
     explicit MatchingEngine(MarketMode mode = MarketMode::Sweep) : market_mode_(mode) {}
 
     void set_fill_sink(FillSink sink) { fill_sink_ = std::move(sink); }
-    void process(Order order);
+    bool process(Order order);  // False when a priced market order is skipped.
     void process(const Trade& trade);
     void finish() const;
 
@@ -62,9 +63,11 @@ private:
     OrderBook book_;
     TradeStats stats_;
     std::deque<Fill> pending_fills_;
+    // Automatically cancelled orders may receive a full-size cancellation in the feed.
+    std::unordered_map<OrderId, Qty> cancelled_bids_, cancelled_asks_;
     FillSink fill_sink_;
 
-    void submit(Order& order, auto& own, auto& opposite);
+    bool submit(Order& order, auto& own, auto& opposite);
     void match(Order& order, auto& own, auto& opposite);
     void confirm_fill(const Trade& trade);
 };
