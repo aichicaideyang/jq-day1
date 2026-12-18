@@ -8,7 +8,10 @@ from typing import NamedTuple
 
 
 FIELDS = ["caa", "secid", "sno", "asn", "tst", "nts", "cvl", "cto", "lpr", "opx"]
-FIELDS += [f"{side}{level}" for side in ("bp", "ap", "bs", "as") for level in range(1, 6)]
+FIELDS += [f"bp{level}" for level in range(5, 0, -1)]
+FIELDS += [f"ap{level}" for level in range(1, 6)]
+FIELDS += [f"bs{level}" for level in range(5, 0, -1)]
+FIELDS += [f"as{level}" for level in range(1, 6)]
 
 
 class Row(NamedTuple):
