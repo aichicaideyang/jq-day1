@@ -26,6 +26,14 @@ output=build/snapshot.csv
 
 `inspect` 汇总中的 `orders`、`trades`、`cancels` 分别统计委托、成交和撤单记录。`reconstruct` 输出总事件数 `events` 和快照行数 `snapshots`。两者的 `trades`、`volume_shares`（股）和 `turnover_yuan`（元）均为全天值，应相同。最后一行快照不含收盘集合竞价的成交，所以可能小于全天汇总。
 
+先判断 Snapshot 是否可能由每条连续竞价 Order 触发，可以运行：
+
+```sh
+python3 tools/count_continuous_orders.py "$orders" --snapshot "$reference"
+```
+
+脚本会分别输出上午、下午和全天连续竞价订单数、Snapshot 数据行数及两者差值。Snapshot 行数只去掉表头，不会按 `caa` 或其他字段过滤。
+
 | 你做了什么 | 接下来执行什么 |
 | --- | --- |
 | 换数据、调整命令行参数 | 直接运行相应的可执行程序，传入新的文件路径 |
