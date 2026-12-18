@@ -44,6 +44,14 @@ python3 tools/analyze_snapshot_sources.py \
 
 脚本按 `Snapshot.caa == Order.clockAtArrival` 或 `Snapshot.caa == Trade.clockAtArrival` 精确匹配，分别统计来自 Order、来自 Trade、同时匹配两类事件和没有精确来源的行。明细文件会记录 Snapshot 行号、CAA、来源、事件数量和序号引用。它用于确认触发来源，不能判断没有精确匹配的行是否由延迟、时间单位或其他采样规则产生。
 
+要进一步区分成交 Trade 和撤单 Trade，可以运行：
+
+```sh
+python3 tools/analyze_snapshot_triggers.py +    "$orders" "$trades" "$reference" +    --details build/snapshot_triggers.csv
+```
+
+这个脚本把 `ExecType=F` 分类为 `TradeF`，把 `ExecType=4` 分类为 `TradeCancel`，输出 Order、TradeF、TradeCancel 及组合来源的 Snapshot 行数。明细会保留匹配事件的行号、序号、委托号和交易所时间。
+
 | 你做了什么 | 接下来执行什么 |
 | --- | --- |
 | 换数据、调整命令行参数 | 直接运行相应的可执行程序，传入新的文件路径 |
