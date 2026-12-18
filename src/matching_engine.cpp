@@ -84,6 +84,7 @@ void MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
 }
 
 void MatchingEngine::process(Order order) {
+    if (is_priced_market_order(order)) return;
     if (order.Side == Side::Buy) submit(order, book_.bids, book_.asks);
     else submit(order, book_.asks, book_.bids);
 }

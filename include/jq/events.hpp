@@ -25,6 +25,10 @@ struct Order {
     Qty OrderQty{};
 };
 
+constexpr bool is_priced_market_order(const Order& order) {
+    return order.OrderType == OrderType::Market && order.Price != 0;
+}
+
 struct Trade {
     Seq sequenceNo{};
     std::int64_t clockAtArrival{};

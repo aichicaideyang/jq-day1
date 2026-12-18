@@ -58,7 +58,7 @@ void write_fill_trace(std::ostream& out, const jq::Fill& fill, const jq::TradeSt
 }
 
 bool snapshot_trigger(const jq::Order& order) {
-    return jq::is_continuous(order.TransactTime);
+    return jq::is_continuous(order.TransactTime) && !jq::is_priced_market_order(order);
 }
 
 bool snapshot_trigger(const jq::Trade& trade) {
