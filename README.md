@@ -34,6 +34,16 @@ python3 tools/count_continuous_orders.py "$orders" --snapshot "$reference"
 
 脚本会分别输出上午、下午和全天连续竞价订单数、Snapshot 数据行数及两者差值。Snapshot 行数只去掉表头，不会按 `caa` 或其他字段过滤。
 
+如果订单数和 Snapshot 行数对不上，可以进一步按 `caa` 检查每行 Snapshot 的事件来源：
+
+```sh
+python3 tools/analyze_snapshot_sources.py \
+    "$orders" "$trades" "$reference" \
+    --details build/snapshot_sources.csv
+```
+
+脚本按 `Snapshot.caa == Order.clockAtArrival` 或 `Snapshot.caa == Trade.clockAtArrival` 精确匹配，分别统计来自 Order、来自 Trade、同时匹配两类事件和没有精确来源的行。明细文件会记录 Snapshot 行号、CAA、来源、事件数量和序号引用。它用于确认触发来源，不能判断没有精确匹配的行是否由延迟、时间单位或其他采样规则产生。
+
 | 你做了什么 | 接下来执行什么 |
 | --- | --- |
 | 换数据、调整命令行参数 | 直接运行相应的可执行程序，传入新的文件路径 |
