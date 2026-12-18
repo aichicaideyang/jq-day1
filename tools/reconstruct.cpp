@@ -12,6 +12,19 @@
 
 namespace {
 
+namespace fs = std::filesystem;
+
+int usage() {
+    std::cerr << "usage: reconstruct ORDER.csv TRADE.csv SNAPSHOT.csv "
+                 "[--market-sweep|--market-opposite-best] [--trace-internal-trades PATH]\n";
+    return 2;
+}
+
+bool same_file(const fs::path& first, const fs::path& second) {
+    if (fs::exists(first) && fs::exists(second)) return fs::equivalent(first, second);
+    return fs::weakly_canonical(fs::absolute(first)) == fs::weakly_canonical(fs::absolute(second));
+}
+
 void print_side(const char* name, const auto& side) {
     std::cerr << name << " (price_raw x shares):";
     std::size_t i = 0;
@@ -36,6 +49,14 @@ void print_event(const jq::Trade& trade) {
               << " TradePrice=" << trade.TradePrice << " TradeQty=" << trade.TradeQty;
 }
 
+void write_fill_trace(std::ostream& out, const jq::Fill& fill, const jq::TradeStats& stats) {
+    out << 'F' << ',' << fill.buy_id << ',' << fill.sell_id << ',' << fill.price << ','
+        << fill.qty << ',' << fill.incoming_id << ',' << fill.incoming_caa << ','
+        << stats.nts << ',' << stats.cvl << ',';
+    jq::write_yuan(out, stats.cto);
+    out << '\n';
+}
+
 bool snapshot_trigger(const jq::Order& order) {
     return jq::is_continuous(order.TransactTime);
 }
@@ -45,18 +66,39 @@ bool snapshot_trigger(const jq::Trade& trade) {
            trade.ExecType == jq::ExecutionType::Cancel;
 }
 
-int replay(const char* orders, const char* trades, const char* output, jq::MarketMode mode) {
+int replay(const char* orders, const char* trades, const char* output,
+           const char* fill_trace, jq::MarketMode mode) {
     jq::EventReader reader(orders, trades);
-    namespace fs = std::filesystem;
-    if (fs::exists(output) && (fs::equivalent(output, orders) || fs::equivalent(output, trades)))
+    if (same_file(output, orders) || same_file(output, trades))
         throw std::invalid_argument("snapshot path must differ from the input files");
+    if (fill_trace && (same_file(fill_trace, orders) || same_file(fill_trace, trades)))
+        throw std::invalid_argument("internal trade trace path must differ from the input files");
+    if (fill_trace && same_file(fill_trace, output))
+        throw std::invalid_argument("internal trade trace path must differ from the snapshot path");
 
     std::ofstream out(output, std::ios::binary);
     if (!out) throw std::runtime_error(std::string(output) + ": cannot open output");
     out.exceptions(std::ios::badbit | std::ios::failbit);
     jq::write_header(out);
 
+    std::ofstream fills;
+    if (fill_trace) {
+        // Opening the snapshot can resolve formerly dangling symlinks.
+        if (fs::exists(fill_trace) && fs::equivalent(fill_trace, output))
+            throw std::invalid_argument("internal trade trace path must differ from the snapshot path");
+        fills.open(fill_trace, std::ios::binary);
+        if (!fills) throw std::runtime_error(std::string(fill_trace) + ": cannot open output");
+        fills.exceptions(std::ios::badbit | std::ios::failbit);
+        fills << "ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice,TradeQty,"
+                 "OrderApplSeqNum,OrderClockAtArrival,nts,cvl,cto\n";
+    }
+
     jq::MatchingEngine engine(mode);
+    if (fill_trace) {
+        engine.set_fill_sink([&fills](const jq::Fill& fill, const jq::TradeStats& stats) {
+            write_fill_trace(fills, fill, stats);
+        });
+    }
     std::uint64_t events = 0, snapshots = 0;
     jq::SecurityId security = 0;
 
@@ -90,10 +132,12 @@ int replay(const char* orders, const char* trades, const char* output, jq::Marke
         print_side("bids", engine.book().bids);
         print_side("asks", engine.book().asks);
         std::cerr << "Incomplete output: " << output << " snapshots=" << snapshots << '\n';
+        if (fill_trace) std::cerr << "Partial internal trade trace: " << fill_trace << '\n';
         return 1;
     }
 
     out.close();
+    if (fill_trace) fills.close();
     const auto& stats = engine.stats();
     std::cout << "events=" << events << " snapshots=" << snapshots
               << " trades=" << stats.nts << " volume_shares=" << stats.cvl << " turnover_yuan=";
@@ -105,17 +149,27 @@ int replay(const char* orders, const char* trades, const char* output, jq::Marke
 } // namespace
 
 int main(int argc, char** argv) {
-    const bool opposite_best = argc == 5 && std::string_view(argv[4]) == "--market-opposite-best";
-    const bool sweep = argc == 5 && std::string_view(argv[4]) == "--market-sweep";
-    if (argc != 4 && !opposite_best && !sweep) {
-        std::cerr << "usage: reconstruct ORDER.csv TRADE.csv SNAPSHOT.csv "
-                     "[--market-sweep|--market-opposite-best]\n";
-        return 2;
+    if (argc < 4) return usage();
+
+    jq::MarketMode mode = jq::MarketMode::Sweep;
+    bool mode_set = false;
+    const char* fill_trace = nullptr;
+    for (int i = 4; i < argc; ++i) {
+        const std::string_view argument = argv[i];
+        if (!mode_set && (argument == "--market-sweep" || argument == "--market-opposite-best")) {
+            mode = argument == "--market-sweep" ? jq::MarketMode::Sweep : jq::MarketMode::OppositeBest;
+            mode_set = true;
+        } else if (argument == "--trace-internal-trades" && !fill_trace && i + 1 < argc &&
+                   !std::string_view(argv[i + 1]).empty() &&
+                   !std::string_view(argv[i + 1]).starts_with("--")) {
+            fill_trace = argv[++i];
+        } else {
+            return usage();
+        }
     }
     try {
         std::ios::sync_with_stdio(false);
-        return replay(argv[1], argv[2], argv[3],
-                      opposite_best ? jq::MarketMode::OppositeBest : jq::MarketMode::Sweep);
+        return replay(argv[1], argv[2], argv[3], fill_trace, mode);
     } catch (const std::exception& error) {
         std::cerr << "reconstruct: " << error.what() << '\n';
         return 1;

@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <utility>
 
 namespace jq {
 
@@ -20,7 +22,8 @@ struct TradeStats {
     Price lpr = 0;
     Price opx = 0;
 
-    void update(const Trade& trade);
+    void update(Price price, Qty qty);
+    void update(const Trade& trade) { update(trade.TradePrice, trade.TradeQty); }
 };
 
 struct Fill {
@@ -42,8 +45,11 @@ enum class MarketMode { OppositeBest, Sweep };
 
 class MatchingEngine {
 public:
+    using FillSink = std::function<void(const Fill&, const TradeStats&)>;
+
     explicit MatchingEngine(MarketMode mode = MarketMode::Sweep) : market_mode_(mode) {}
 
+    void set_fill_sink(FillSink sink) { fill_sink_ = std::move(sink); }
     void process(Order order);
     void process(const Trade& trade);
     void finish() const;
@@ -56,6 +62,7 @@ private:
     OrderBook book_;
     TradeStats stats_;
     std::deque<Fill> pending_fills_;
+    FillSink fill_sink_;
 
     void submit(Order& order, auto& own, auto& opposite);
     void match(Order& order, auto& own, auto& opposite);

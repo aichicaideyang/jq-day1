@@ -21,16 +21,16 @@ std::string describe(const Fill& f) {
 
 } // namespace
 
-void TradeStats::update(const Trade& trade) {
+void TradeStats::update(Price price, Qty qty) {
     constexpr auto max_amount = std::numeric_limits<std::int64_t>::max();
-    if (trade.TradePrice > (max_amount - cto) / trade.TradeQty)
+    if (price > (max_amount - cto) / qty)
         throw std::overflow_error("turnover overflow");
 
-    if (nts == 0) opx = trade.TradePrice;
+    if (nts == 0) opx = price;
     ++nts;
-    cvl += trade.TradeQty;
-    cto += trade.TradePrice * trade.TradeQty;
-    lpr = trade.TradePrice;
+    cvl += qty;
+    cto += price * qty;
+    lpr = price;
 }
 
 void MatchingEngine::match(Order& order, auto& own, auto& opposite) {
@@ -41,13 +41,16 @@ void MatchingEngine::match(Order& order, auto& own, auto& opposite) {
         if (!sweep && (buy ? order.Price < resting.Price : order.Price > resting.Price)) break;
 
         const Qty qty = std::min(order.OrderQty, resting.OrderQty);
-        pending_fills_.push_back({
+        const Fill fill{
             buy ? order.ApplSeqNum : resting.ApplSeqNum,
             buy ? resting.ApplSeqNum : order.ApplSeqNum,
             resting.Price, qty, order.ApplSeqNum, order.clockAtArrival
-        });
+        };
+        pending_fills_.push_back(fill);
+        stats_.update(fill.price, fill.qty);
         order.OrderQty -= qty;
         opposite.reduce(resting.ApplSeqNum, qty);  // May erase resting.
+        if (fill_sink_) fill_sink_(fill, stats_);
     }
     if (order.OrderQty == 0) return;
     if (sweep)
@@ -70,7 +73,7 @@ void MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
         order.Price = own.best_price();
         break;
     case OrderType::Market:
-        // The feed does not carry the subtype. Default to a price fixed at entry.
+        // In OppositeBest mode, the price is fixed at entry.
         if (market_mode_ == MarketMode::OppositeBest) {
             if (opposite.empty()) return;
             order.Price = opposite.best_price();
@@ -103,13 +106,14 @@ void MatchingEngine::process(const Trade& trade) {
     }
 
     if (is_continuous(trade.TransactTime)) {
-        // The incoming order already moved the book. Only confirm the fill.
+        // Matching the incoming order already changed the book and stats.
         confirm_fill(trade);
-    } else {
-        // Auction fills are authoritative. Both orders are still on the book.
-        book_.bids.reduce(trade.BidApplSeqNum, trade.TradeQty);
-        book_.asks.reduce(trade.OfferApplSeqNum, trade.TradeQty);
+        return;
     }
+
+    // Auction fills are authoritative. Both orders are still on the book.
+    book_.bids.reduce(trade.BidApplSeqNum, trade.TradeQty);
+    book_.asks.reduce(trade.OfferApplSeqNum, trade.TradeQty);
     stats_.update(trade);
 }
 

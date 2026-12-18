@@ -1,6 +1,6 @@
 # OBR · 深市主板逐笔订单簿重建
 
-`inspect` 检查原始 CSV，`reconstruct` 从同一天、同一标的的委托和成交撤单 CSV 重建五档快照。连续竞价主动撮合，每笔预测成交都与真实 Trade 核对。连续竞价的 Order 和撤单 Trade 触发 Snapshot，成交 Trade 只更新内部状态。最终验收要求输出与参考 CSV 逐字节一致。
+`inspect` 检查原始 CSV，`reconstruct` 从同一天、同一标的的委托和成交撤单 CSV 重建五档快照。连续竞价的 Order 在完成本地撮合并累计成交后输出 Snapshot，撤单 Trade 在扣减挂量后输出 Snapshot，成交 Trade 用于逐笔核对。最终验收要求输出与参考 CSV 逐字节一致。
 
 当前版本用于深市主板普通交易日。市价单默认按对手方盘口逐档扫盘，详见第 5 节。创业板历史价格笼子的冻结和解冻尚未实现。
 
@@ -87,10 +87,19 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 ### 定位首处撮合差异
 
 ```sh
-./build/reconstruct "$orders" "$trades" "$output" 2>build/reconstruct.log
+./build/reconstruct "$orders" "$trades" "$output" \
+    --trace-internal-trades build/internal_trades.csv 2>build/reconstruct.log
 cat build/reconstruct.log
 tail -n 3 "$output"
 ```
+
+`--trace-internal-trades` 按撮合顺序写出连续竞价的本地成交，一笔一行。可以同时指定 `--market-sweep` 或 `--market-opposite-best`。为明细选一个独立路径，与两份输入 CSV 和快照输出路径分开。回放因 `trade mismatch` 等错误停止时，已生成的预测仍可用于定位，包括尚待真实回报确认的成交。
+
+```csv
+ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice,TradeQty,OrderApplSeqNum,OrderClockAtArrival,nts,cvl,cto
+```
+
+`OrderApplSeqNum` 和 `OrderClockAtArrival` 对应触发成交的主动 Order。用它们找到该委托和对应的快照，再用 `BidApplSeqNum`、`OfferApplSeqNum`、`TradePrice`、`TradeQty` 核对原始 Trade 中连续竞价的 `ExecType=F` 记录。`TradePrice` 保留原始整数，例如 `150600` 表示 15.06 元。`TradeQty` 为股数。后三列是该笔成交后的当日累计值，包含开盘集合竞价的成交，`cto` 以元显示两位小数。
 
 1. 用日志里的 `ApplSeqNum`、`clockAtArrival` 找到触发错误的消息。若报 `unknown order`，先按买卖委托引用回查原单，确认文件包含开盘集合竞价以及撤单前的委托记录。
 2. 若报 `trade mismatch`，对比 `expected` 和 `actual` 的买卖委托号、原始价格和股数。若有预测成交，还会打印主动委托的编号和到达时间。盘口日志按最优价向外列出最多五档，价格以万分之一元计。
@@ -196,7 +205,7 @@ Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示
 
 字段位宽按输入范围和计算范围选取。`SecurityID` 和 `ChannelNo` 是非负标识，32 位足够。`sequenceNo`、`ApplSeqNum` 及两侧委托引用用 `uint64_t` 容纳大序号。`TransactTime` 用 `uint64_t` 存储数字编码。`clockAtArrival` 用 `int64_t`，便于表示带符号的时间差。价格、数量和成交额内部用 `int64_t` 定点或整数表示，支持计算差值以及累计较大的股数和金额。
 
-股票成交量的业务单位是股。深交所原始 Binary 协议的 `Qty` 为 N15(2)，100 股直接导出为原始整数时写作 `10000`。当前解析要求 CSV 数量已经换算成股。只累计 `ExecType=F` 的数量和金额。
+股票成交量的业务单位是股。深交所原始 Binary 协议的 `Qty` 为 N15(2)，100 股直接导出为原始整数时写作 `10000`。当前解析要求 CSV 数量已经换算成股。`inspect` 从 `ExecType=F` 记录累计成交量和金额。
 
 参考深交所《[Binary 行情数据接口规范 Ver1.17](https://www.szse.cn/marketServices/technicalservice/interface/P020250328368568358456.pdf)》第 4.5.5、4.5.6、5.1、5.3 节，以及《[新一代交易系统 FAQ](https://www.szse.cn/marketServices/technicalservice/introduce/P020180328467244590967.pdf#page=45)》第三部分第 14 问。
 
@@ -217,16 +226,16 @@ cmp "$reference" "$output"
 
 没有输出且退出码为 0 表示两个文件逐字节一致。退出码为 1 表示内容不同，先检查首处差异所在行的格式和字段值，再按 `caa` 回查对应的委托、成交或撤单。退出码大于 1 时检查文件路径和读取权限。
 
-第一版将触发快照的 Order 或 Trade 的五个字段原样写入 `caa`、`secid`、`sno`、`asn` 和 `tst`。已确认 `caa` 的来源，以及 `tst` 和 `TransactTime` 都采用 `HHMMSSmmm` 格式。验证时按 `caa` 对齐连续竞价期间的消息，分别抽取委托、成交和撤单，逐项核对其余四个值。
+触发快照的 Order 或撤单 Trade 的五个字段原样写入 `caa`、`secid`、`sno`、`asn` 和 `tst`。`tst` 和 `TransactTime` 都采用 `HHMMSSmmm` 格式。验证时按 `caa` 对齐连续竞价的委托和撤单，逐项核对其余四个值。
 
 | 快照列 | 第一版取值 | 现场验证方法 |
 | --- | --- | --- |
-| `caa` | 触发该快照的 Order 或 Trade 的 `clockAtArrival` | 核对同一条触发消息的时间值 |
+| `caa` | 触发该快照的 Order 或撤单 Trade 的 `clockAtArrival` | 核对同一条触发消息的时间值 |
 | `secid` | `SecurityID` | 用三个标的分别核对证券代码 |
 | `sno` | `sequenceNo` | 选取 `sequenceNo` 和 `ApplSeqNum` 不同的消息核对 |
-| `asn` | 触发消息自身的 `ApplSeqNum` | 成交和撤单取 Trade 自身的编号，留意它与买卖委托引用的区别 |
+| `asn` | 触发消息自身的 `ApplSeqNum` | 撤单取 Trade 自身的编号 |
 | `tst` | `TransactTime` | 按原始整数逐行核对，例如 `93001123` 表示 09:30:01.123 |
-| `nts` / `cvl` / `cto` | 当日累计成交笔数、成交量、成交额 | 区间内只有一笔成交时，增量应为 1、成交量、成交价乘成交量。只撤单时均不变。先统一单位 |
+| `nts` / `cvl` / `cto` | 当日累计成交笔数、成交量、成交额 | Order 触发的快照应计入该单所有本地成交。对照撮合明细核对笔数、股数以及逐笔成交价乘股数之和 |
 | `lpr` / `opx` | 最新成交价 / 开盘价 | 首笔成交后再找一次换价成交，前者跟随最新成交，后者保持首笔成交价。另查未开盘时的填充值 |
 | `bp5…bp1` / `ap1…ap5` | 买卖五档价格 | CSV 按 bp5 到 bp1、再按 ap1 到 ap5 输出，内部仍按买一到买五提取 |
 | `bs5…bs1` / `as1…as5` | 各档可见委托总量 | CSV 按 bs5 到 bs1、再按 as1 到 as5 输出，内部仍按买一到买五提取 |
@@ -235,14 +244,14 @@ cmp "$reference" "$output"
 
 ### 开盘时的成交统计与价格
 
-从开盘集合竞价开始处理真实成交（`ExecType=F`）。当日首笔成交价写入 `opx`，此后保持不变。每笔成交都用 `TradePrice` 更新 `lpr`，并累计 `nts`、`cvl`、`cto`。09:30 开始输出快照时保留这些值。核对首行时，按同一事件边界对照 `trade_trace.csv`，成交额统一用元。
+开盘集合竞价用真实 `ExecType=F` 更新成交统计，进入连续竞价时承接这部分累计值。当日首笔成交价写入 `opx`，此后保持不变。`lpr` 取截至该快照的最新成交价。核对首行时，先计入开盘集合竞价的真实成交，再计入截至该快照对应委托的连续竞价撮合结果。
 
 第一版不增加 `--prev-close` 参数。创业板价格笼子的基准价依次取对手方最优价、本方最优价、当日最新成交价。若两侧均无报价且当日尚无成交，则需要昨收价。遇到这种情况再补充昨收价输入。
 
 ### 回放顺序与交易阶段
 
 - 保留各 CSV 的行序，每次先处理当前两行中 `clockAtArrival` 较早的事件。输出 Snapshot 时，将该事件的 `clockAtArrival` 原样写入 `caa`。
-- 用每条事件的 `TransactTime` 判断交易阶段。开盘和收盘集合竞价按真实 Trade 更新订单簿和成交统计，不输出快照。连续竞价期间，Order 和 `ExecType=4` 的撤单 Trade 处理完后输出 Snapshot，`ExecType=F` 的成交 Trade 只更新订单簿核对状态和成交统计。
+- 用每条事件的 `TransactTime` 判断交易阶段。开盘和收盘集合竞价按真实 Trade 更新订单簿和成交统计。连续竞价的 Order 完成撮合和成交统计更新后输出 Snapshot，`ExecType=4` 的撤单 Trade 扣减挂量后输出 Snapshot。
 
 [is_continuous](include/jq/matching_engine.hpp) 使用两个左闭右开区间 `[09:30, 11:30)` 和 `[13:00, 14:57)`。例如一笔委托的交易所时间为 `145659999`（14:56:59.999），到达时间为 `14:57:00.001`，仍按连续竞价处理并输出快照。午休保留订单簿及累计值。
 
@@ -253,9 +262,8 @@ cmp "$reference" "$output"
 - 委托到达时从对手方最优价开始，买单取卖一，卖单取买一。对手方无报价或可见流动性不足时，程序报告剩余数量，便于检查输入和市价单后续撤单回报。
 - 同一价格的多个被动委托按队列顺序拆分成交，跨价位时继续从下一档撮合。每一笔预测成交都与对应的真实 Trade 逐笔核对。
 - `OrderType=U` 取本方最优价，本方无报价时不入簿。当前不单独跟踪无报价时的自动撤销，若后续收到此类撤单回报，会在 `unknown order` 处停止。
-- 收到真实成交回报后核对撮合并更新成交统计。已撮合的数量不重复扣减。
 
-验证时可选一笔数量大于卖一挂量的市价买单。例如卖一 15.03 元有 300 股，卖二 15.04 元有 500 股，买入 500 股。默认扫盘会先成交 300 股，再以卖二价格成交 200 股。用委托的 `clockAtArrival` 找到对应的 Snapshot，再按委托号检查两笔后续成交。
+验证时可选一笔数量大于卖一挂量的市价买单。例如卖一 15.03 元有 300 股，卖二 15.04 元有 500 股，买入 500 股。默认扫盘会先成交 300 股，再以卖二价格成交 200 股。该单触发的快照里，`nts` 增加 2，`cvl` 增加 500 股，`cto` 增加 7517.00 元，`lpr` 为 15.04 元。
 
 ### 市价单固定一档的对照实验
 
@@ -271,7 +279,7 @@ cmp "$reference" "$output"
 
 ### 连续竞价撮合结果核对
 
-本地撮合时，按成交顺序逐笔记录买卖委托号、成交价和成交量。每收到一条 `ExecType=F` 的 Trade，就与下一笔预测成交核对。核对通过后更新成交统计，不再扣减盘口数量。集合竞价直接使用真实成交恢复订单簿，不做这项核对。
+本地撮合时逐笔更新订单簿和成交统计，并记录买卖委托号、成交价和成交量供核对。连续竞价每收到一条 `ExecType=F` 的 Trade，就与下一笔预测成交核对，核对通过后从队列移除该笔预测。
 
 例如一笔买单与两笔卖单分别成交 300 股和 200 股，应依次核对两条 Trade。第一条回报只需匹配第一笔预测的 300 股，无需与整笔买单的 500 股比较。
 
@@ -281,7 +289,7 @@ cmp "$reference" "$output"
 
 采用 2026-07-24 的深市主板[委托及撤单](https://huggingface.co/datasets/phields/a-share-l2-market-depth/tree/a4e9d04144f152f49ce77f75b40d099cb89bb7de)和[成交](https://huggingface.co/datasets/phields/a-share-l2-trades/tree/3495da9917aecd97531b7badf2c6bae423015dcb)。六只股票的原始样本均存在找不到原委托的撤单或成交，直接回放会停止。为单独检查撮合，测试时剔除了缺失委托以及与它们直接或间接成交的所有订单及关联回报。保留记录的价格、数量和委托号不变。公开源没有真实到达时间，测试按原消息编号顺序构造了 `clockAtArrival` 和 `sequenceNo`。
 
-对照程序用真实成交的买卖委托号，将已知成交量回填到主动委托事件，独立推算五档。C++ 引擎按价格和 FIFO 自行撮合。逐行对照 30 列后再执行 `cmp`，结果如下。
+下表记录早期版本在公开样本上的验证结果。对照程序用真实成交的买卖委托号，将已知成交量回填到主动委托事件，独立推算五档。C++ 引擎按价格和 FIFO 自行撮合，逐行对照 30 列后再执行 `cmp`。
 
 | 市价单处理 | 引用完整的子集 | 与独立推算结果逐字节相同的快照行数 |
 | --- | --- | ---: |
