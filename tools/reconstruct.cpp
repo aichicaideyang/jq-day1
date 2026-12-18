@@ -105,15 +105,17 @@ int replay(const char* orders, const char* trades, const char* output, jq::Marke
 } // namespace
 
 int main(int argc, char** argv) {
+    const bool opposite_best = argc == 5 && std::string_view(argv[4]) == "--market-opposite-best";
     const bool sweep = argc == 5 && std::string_view(argv[4]) == "--market-sweep";
-    if (argc != 4 && !sweep) {
-        std::cerr << "usage: reconstruct ORDER.csv TRADE.csv SNAPSHOT.csv [--market-sweep]\n";
+    if (argc != 4 && !opposite_best && !sweep) {
+        std::cerr << "usage: reconstruct ORDER.csv TRADE.csv SNAPSHOT.csv "
+                     "[--market-sweep|--market-opposite-best]\n";
         return 2;
     }
     try {
         std::ios::sync_with_stdio(false);
         return replay(argv[1], argv[2], argv[3],
-                      sweep ? jq::MarketMode::Sweep : jq::MarketMode::OppositeBest);
+                      opposite_best ? jq::MarketMode::OppositeBest : jq::MarketMode::Sweep);
     } catch (const std::exception& error) {
         std::cerr << "reconstruct: " << error.what() << '\n';
         return 1;

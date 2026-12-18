@@ -42,7 +42,7 @@ enum class MarketMode { OppositeBest, Sweep };
 
 class MatchingEngine {
 public:
-    explicit MatchingEngine(MarketMode mode = MarketMode::OppositeBest) : market_mode_(mode) {}
+    explicit MatchingEngine(MarketMode mode = MarketMode::Sweep) : market_mode_(mode) {}
 
     void process(Order order);
     void process(const Trade& trade);
