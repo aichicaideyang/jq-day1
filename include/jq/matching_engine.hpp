@@ -51,7 +51,7 @@ public:
     explicit MatchingEngine(MarketMode mode = MarketMode::Sweep) : market_mode_(mode) {}
 
     void set_fill_sink(FillSink sink) { fill_sink_ = std::move(sink); }
-    bool process(Order order);  // False when a priced market order is skipped.
+    bool process(Order order, const Trade* next_trade = nullptr);  // False for a discarded order.
     void process(const Trade& trade);
     void finish() const;
 
@@ -69,6 +69,7 @@ private:
 
     bool submit(Order& order, auto& own, auto& opposite);
     void match(Order& order, auto& own, auto& opposite);
+    void expect_full_cancel(const Order& order);
     void confirm_fill(const Trade& trade);
 };
 

@@ -52,6 +52,7 @@ private:
 class EventReader {
 public:
     EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades);
+    const Event* peek() const;
     std::optional<Event> next();
 
 private:

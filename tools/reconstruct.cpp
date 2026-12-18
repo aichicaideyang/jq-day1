@@ -57,11 +57,12 @@ void write_fill_trace(std::ostream& out, const jq::Fill& fill, const jq::TradeSt
     out << '\n';
 }
 
-bool process_event(jq::MatchingEngine& engine, const jq::Order& order) {
-    return engine.process(order) && jq::is_continuous(order.TransactTime);
+bool process_event(jq::MatchingEngine& engine, const jq::Order& order, const jq::EventReader& reader) {
+    return engine.process(order, std::get_if<jq::Trade>(reader.peek())) &&
+           jq::is_continuous(order.TransactTime);
 }
 
-bool process_event(jq::MatchingEngine& engine, const jq::Trade& trade) {
+bool process_event(jq::MatchingEngine& engine, const jq::Trade& trade, const jq::EventReader&) {
     engine.process(trade);
     return jq::is_continuous(trade.TransactTime) &&
            trade.ExecType == jq::ExecutionType::Cancel;
@@ -111,7 +112,7 @@ int replay(const char* orders, const char* trades, const char* output,
                 try {
                     if (msg.SecurityID != security)
                         throw std::invalid_argument("expected a single SecurityID");
-                    emit_snapshot = process_event(engine, msg);
+                    emit_snapshot = process_event(engine, msg, reader);
                 } catch (const std::exception&) {
                     print_event(msg);
                     std::cerr << "\n  clockAtArrival=" << msg.clockAtArrival

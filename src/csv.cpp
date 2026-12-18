@@ -239,6 +239,11 @@ EventReader::EventReader(const std::filesystem::path& orders, const std::filesys
         throw std::invalid_argument("duplicate sequenceNo: " + std::to_string(sequence_of(*duplicate)));
 }
 
+const Event* EventReader::peek() const {
+    if (next_event_ == events_.size()) return nullptr;
+    return &events_[next_event_];
+}
+
 std::optional<Event> EventReader::next() {
     if (next_event_ == events_.size()) return std::nullopt;
     return std::move(events_[next_event_++]);

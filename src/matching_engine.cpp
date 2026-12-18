@@ -33,6 +33,14 @@ bool can_fill_entire_order(const Order& order, const auto& opposite) {
     return false;
 }
 
+bool reports_full_market_cancel(const Order& order, const Trade& trade) {
+    const auto cancelled_id = order.Side == Side::Buy ? trade.BidApplSeqNum : trade.OfferApplSeqNum;
+    return order.OrderType == OrderType::Market && is_continuous(order.TransactTime) &&
+           trade.ExecType == ExecutionType::Cancel && is_continuous(trade.TransactTime) &&
+           trade.SecurityID == order.SecurityID && trade.ChannelNo == order.ChannelNo &&
+           cancelled_id == order.ApplSeqNum && trade.TradeQty == order.OrderQty;
+}
+
 } // namespace
 
 void TradeStats::update(Price price, Qty qty) {
@@ -91,8 +99,7 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
     case OrderType::Market:
         if (is_priced_market_order(order)) {
             if (!can_fill_entire_order(order, opposite)) {
-                auto& cancelled = order.Side == Side::Buy ? cancelled_bids_ : cancelled_asks_;
-                cancelled.emplace(order.ApplSeqNum, order.OrderQty);
+                expect_full_cancel(order);
                 return false;
             }
         } else if (market_mode_ == MarketMode::OppositeBest) {
@@ -105,9 +112,18 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
     return true;
 }
 
-bool MatchingEngine::process(Order order) {
+bool MatchingEngine::process(Order order, const Trade* next_trade) {
+    if (next_trade && reports_full_market_cancel(order, *next_trade)) {
+        expect_full_cancel(order);
+        return false;
+    }
     if (order.Side == Side::Buy) return submit(order, book_.bids, book_.asks);
     return submit(order, book_.asks, book_.bids);
+}
+
+void MatchingEngine::expect_full_cancel(const Order& order) {
+    auto& cancelled = order.Side == Side::Buy ? cancelled_bids_ : cancelled_asks_;
+    cancelled.emplace(order.ApplSeqNum, order.OrderQty);
 }
 
 void MatchingEngine::confirm_fill(const Trade& trade) {
