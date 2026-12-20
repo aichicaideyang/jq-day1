@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace jq {
 
@@ -42,33 +44,56 @@ struct Fill {
     }
 };
 
-enum class MarketMode { OppositeBest, Sweep };
+enum class MarketMode { Reported, OppositeBest, Sweep };
+
+struct Snapshot;
 
 class MatchingEngine {
 public:
     using FillSink = std::function<void(const Fill&, const TradeStats&)>;
+    using SnapshotSink = std::function<void(const Snapshot&)>;
 
-    explicit MatchingEngine(MarketMode mode = MarketMode::Sweep) : market_mode_(mode) {}
+    explicit MatchingEngine(MarketMode mode = MarketMode::Reported) : market_mode_(mode) {}
 
     void set_fill_sink(FillSink sink) { fill_sink_ = std::move(sink); }
-    bool process(Order order, const Trade* next_trade = nullptr);  // False for a discarded order.
+    void set_snapshot_sink(SnapshotSink sink) { snapshot_sink_ = std::move(sink); }
+    // The optional lookahead is used only by the two predictive comparison modes.
+    // False means deferred or discarded. Only the snapshot sink determines output.
+    bool process(Order order, const Trade* next_trade = nullptr);
     void process(const Trade& trade);
-    void finish() const;
+    void finish();
 
     const OrderBook& book() const { return book_; }
     const TradeStats& stats() const { return stats_; }
 
 private:
+    struct PendingMarket {
+        Order order;
+        Price initial_best;
+        Qty filled_qty = 0;
+        std::vector<Trade> fills{};
+        // These snapshots follow the market order even if its fills arrive later.
+        std::vector<Trade> deferred_cancels{};
+    };
+
     MarketMode market_mode_;
     OrderBook book_;
     TradeStats stats_;
     std::deque<Fill> pending_fills_;
+    std::optional<PendingMarket> pending_market_;
     // Automatically cancelled orders may receive a full-size cancellation in the feed.
     std::unordered_map<OrderId, Qty> cancelled_bids_, cancelled_asks_;
     FillSink fill_sink_;
+    SnapshotSink snapshot_sink_;
 
     bool submit(Order& order, auto& own, auto& opposite);
     void match(Order& order, auto& own, auto& opposite);
+    void emit_snapshot(const auto& message) const;
+    void record_fill(const Fill& fill);
+    void process_market_report(const Trade& trade);
+    void finalize_market(bool cancelled = false);
+    void apply_market(const PendingMarket& market, bool cancelled, auto& own, auto& opposite);
+    void process_cancel(const Trade& trade);
     void expect_full_cancel(const Order& order);
     void confirm_fill(const Trade& trade);
 };

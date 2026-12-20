@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <variant>
 
 namespace {
@@ -57,17 +58,6 @@ void write_fill_trace(std::ostream& out, const jq::Fill& fill, const jq::TradeSt
     out << '\n';
 }
 
-bool process_event(jq::MatchingEngine& engine, const jq::Order& order, const jq::EventReader& reader) {
-    return engine.process(order, std::get_if<jq::Trade>(reader.peek())) &&
-           jq::is_continuous(order.TransactTime);
-}
-
-bool process_event(jq::MatchingEngine& engine, const jq::Trade& trade, const jq::EventReader&) {
-    engine.process(trade);
-    return jq::is_continuous(trade.TransactTime) &&
-           trade.ExecType == jq::ExecutionType::Cancel;
-}
-
 int replay(const char* orders, const char* trades, const char* output,
            const char* fill_trace, jq::MarketMode mode) {
     jq::EventReader reader(orders, trades);
@@ -103,16 +93,25 @@ int replay(const char* orders, const char* trades, const char* output,
     }
     std::uint64_t events = 0, snapshots = 0;
     jq::SecurityId security = 0;
+    engine.set_snapshot_sink([&](const jq::Snapshot& snapshot) {
+        jq::write_snapshot(out, snapshot);
+        ++snapshots;
+    });
 
     try {
         while (auto event = reader.next()) {
             std::visit([&](const auto& msg) {
                 if (events == 0) security = msg.SecurityID;
-                bool emit_snapshot;
                 try {
                     if (msg.SecurityID != security)
                         throw std::invalid_argument("expected a single SecurityID");
-                    emit_snapshot = process_event(engine, msg, reader);
+                    if constexpr (std::is_same_v<std::decay_t<decltype(msg)>, jq::Order>) {
+                        const bool predict = mode != jq::MarketMode::Reported &&
+                                             msg.OrderType == jq::OrderType::Market;
+                        engine.process(msg, predict ? std::get_if<jq::Trade>(reader.peek()) : nullptr);
+                    } else {
+                        engine.process(msg);
+                    }
                 } catch (const std::exception&) {
                     print_event(msg);
                     std::cerr << "\n  clockAtArrival=" << msg.clockAtArrival
@@ -123,10 +122,6 @@ int replay(const char* orders, const char* trades, const char* output,
                 }
 
                 ++events;
-                if (emit_snapshot) {
-                    jq::write_snapshot(out, jq::make_snapshot(msg, engine.book(), engine.stats()));
-                    ++snapshots;
-                }
             }, *event);
         }
         engine.finish();
@@ -154,7 +149,7 @@ int replay(const char* orders, const char* trades, const char* output,
 int main(int argc, char** argv) {
     if (argc < 4) return usage();
 
-    jq::MarketMode mode = jq::MarketMode::Sweep;
+    jq::MarketMode mode = jq::MarketMode::Reported;
     bool mode_set = false;
     const char* fill_trace = nullptr;
     for (int i = 4; i < argc; ++i) {
