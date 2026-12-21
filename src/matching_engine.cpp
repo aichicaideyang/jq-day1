@@ -154,7 +154,9 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
 }
 
 bool MatchingEngine::process(Order order, const Trade* next_trade) {
-    finalize_market();
+    // A new Order carries the next visible book state. Apply an unfinished
+    // market order before it, but let this Order's Snapshot represent both.
+    finalize_market(false, false);
     if (market_mode_ != MarketMode::Reported && next_trade && order.OrderType == OrderType::Market &&
         is_continuous(order.TransactTime) && is_continuous(next_trade->TransactTime) &&
         next_trade->ExecType == ExecutionType::Cancel && references_order(order, *next_trade) &&
@@ -188,7 +190,8 @@ void MatchingEngine::process_market_report(const Trade& trade) {
     if (market.filled_qty == market.order.OrderQty) finalize_market();
 }
 
-void MatchingEngine::apply_market(const PendingMarket& market, bool cancelled, auto& own, auto& opposite) {
+void MatchingEngine::apply_market(const PendingMarket& market, bool cancelled,
+                                  bool emit_order_snapshot, auto& own, auto& opposite) {
     const auto& order = market.order;
     validate_market_fills(order, market.fills, opposite);
     for (const auto& trade : market.fills) {
@@ -213,16 +216,18 @@ void MatchingEngine::apply_market(const PendingMarket& market, bool cancelled, a
                       << " remaining=" << remaining << " (assuming cancelled)\n";
         }
     }
-    emit_snapshot(order);
+    if (emit_order_snapshot) emit_snapshot(order);
 }
 
-void MatchingEngine::finalize_market(bool cancelled) {
+void MatchingEngine::finalize_market(bool cancelled, bool emit_order_snapshot) {
     if (!pending_market_) return;
     const auto& market = *pending_market_;
-    // A silent market order has no book effect and no order snapshot.
+    // A market order without fills has no book effect or order snapshot.
     if (!market.fills.empty()) {
-        if (market.order.Side == Side::Buy) apply_market(market, cancelled, book_.bids, book_.asks);
-        else apply_market(market, cancelled, book_.asks, book_.bids);
+        if (market.order.Side == Side::Buy)
+            apply_market(market, cancelled, emit_order_snapshot, book_.bids, book_.asks);
+        else
+            apply_market(market, cancelled, emit_order_snapshot, book_.asks, book_.bids);
     }
     for (const auto& cancel : market.deferred_cancels) process_cancel(cancel);
     pending_market_.reset();

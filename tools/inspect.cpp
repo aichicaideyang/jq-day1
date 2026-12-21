@@ -98,10 +98,11 @@ int main(int argc, char** argv) {
         jq::Reader trades(argv[2], jq::Input::Trades);
         Totals totals;
         if (trace != Trace::None) {
-            std::cout << "SecurityID,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
             if (trace == Trace::Orders) {
+                std::cout << "SecurityID,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
                 std::cout << "Side,OrderType,Price,OrderQty\n";
             } else {
+                std::cout << "secid,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
                 std::cout << "ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice,TradeQty,nts,cvl,cto\n";
             }
         }

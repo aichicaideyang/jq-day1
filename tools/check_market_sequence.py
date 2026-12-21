@@ -7,12 +7,15 @@ import sys
 from collections import Counter
 
 
-def read_csv(path, source_name, required):
+def read_csv(path, source_name, required, security_columns=()):
     rows = []
     with open(path, encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(source)
-        if reader.fieldnames is None or not set(required).issubset(reader.fieldnames):
-            missing = sorted(set(required) - set(reader.fieldnames or []))
+        fieldnames = set(reader.fieldnames or [])
+        missing = sorted(set(required) - fieldnames)
+        if security_columns and not fieldnames.intersection(security_columns):
+            missing.append(" or ".join(security_columns))
+        if reader.fieldnames is None or missing:
             raise ValueError(f"{path}: missing columns {', '.join(missing)}")
         for line, row in enumerate(reader, 2):
             value = row.get("sequenceNo")
@@ -30,7 +33,7 @@ def references_order(order, trade):
         side in {"1", "2"}
         and order_id is not None
         and reference == order_id
-        and trade.get("SecurityID") == order.get("SecurityID")
+        and trade.get("secid", trade.get("SecurityID")) == order.get("SecurityID")
     )
 
 
@@ -65,8 +68,8 @@ def main():
                 "Side",
                 "OrderType",
                 "ChannelNo",
-                "SecurityID",
             },
+            security_columns=("secid", "SecurityID"),
         )
         trade_events = read_csv(
             args.trades,
@@ -78,8 +81,8 @@ def main():
                 "BidApplSeqNum",
                 "OfferApplSeqNum",
                 "ChannelNo",
-                "SecurityID",
             },
+            security_columns=("secid", "SecurityID"),
         )
         events = sorted(order_events + trade_events, key=lambda event: event[0])
         duplicate_sequences = [
@@ -145,7 +148,9 @@ def main():
                         "BidApplSeqNum": next_trade.get("BidApplSeqNum", ""),
                         "OfferApplSeqNum": next_trade.get("OfferApplSeqNum", ""),
                         "trade_ChannelNo": next_trade.get("ChannelNo", ""),
-                        "trade_SecurityID": next_trade.get("SecurityID", ""),
+                        "trade_SecurityID": next_trade.get(
+                            "secid", next_trade.get("SecurityID", "")
+                        ),
                         "reference_match": reference_match,
                         "result": result,
                     }

@@ -146,14 +146,16 @@ void Reader::read_header() {
     c.ChannelNo = required("ChannelNo");
     c.ApplSeqNum = required("ApplSeqNum");
     c.TransactTime = required("TransactTime");
-    c.SecurityID = required("SecurityID");
-
     if (input_ == Input::Orders) {
+        c.SecurityID = required("SecurityID");
         c.Side = required("Side");
         c.OrderType = required("OrderType");
         c.Price = required("Price");
         c.OrderQty = required("OrderQty");
     } else {
+        const auto secid = headings.find("secid");
+        c.SecurityID = secid == headings.end() ? required("SecurityID")
+                                               : Column{"secid", secid->second};
         c.ExecType = required("ExecType");
         c.BidApplSeqNum = required("BidApplSeqNum");
         c.OfferApplSeqNum = required("OfferApplSeqNum");

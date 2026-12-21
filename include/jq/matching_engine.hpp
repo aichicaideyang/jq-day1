@@ -93,8 +93,9 @@ private:
     void emit_snapshot(const auto& message) const;
     void record_fill(const Fill& fill);
     void process_market_report(const Trade& trade);
-    void finalize_market(bool cancelled = false);
-    void apply_market(const PendingMarket& market, bool cancelled, auto& own, auto& opposite);
+    void finalize_market(bool cancelled = false, bool emit_order_snapshot = true);
+    void apply_market(const PendingMarket& market, bool cancelled, bool emit_order_snapshot,
+                      auto& own, auto& opposite);
     void process_cancel(const Trade& trade);
     void expect_full_cancel(const Order& order);
     void confirm_fill(const Trade& trade);

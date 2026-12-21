@@ -62,7 +62,7 @@ python3 tools/check_market_sequence.py \
     --details build/market_sequence.csv
 ```
 
-脚本把两份 CSV 按 `sequenceNo` 合并排序，然后检查每条 `OrderType=1` 后面的第一条记录是否来自 `trade.csv`。它分别统计成交 `F`、撤单 `4`、下一条仍为 Order、输入结束和关联委托号不一致的情况。`reference_match` 会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum` 和 `SecurityID`，`ChannelNo` 只写入明细供定位。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要下一条不是 Trade 或关联不一致就返回 1，输入文件格式错误仍返回 2。
+脚本把两份 CSV 按 `sequenceNo` 合并排序，然后检查每条 `OrderType=1` 后面的第一条记录是否来自 `trade.csv`。它分别统计成交 `F`、撤单 `4`、下一条仍为 Order、输入结束和关联委托号不一致的情况。`reference_match` 会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum` 和证券代码，Order 使用 `SecurityID`，Trade 使用 `secid`，`ChannelNo` 只写入明细供定位。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要下一条不是 Trade 或关联不一致就返回 1，输入文件格式错误仍返回 2。
 
 要列出重建结果相对参考文件多出的 `caa`，可以运行：
 
@@ -97,7 +97,7 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 | 检查项 | 预期关系 |
 | --- | --- |
 | 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
-| 证券、频道、序号与时间 | 同一输入行的 `SecurityID`、`ChannelNo`、`ApplSeqNum`、`sequenceNo`、`clockAtArrival` 和 `TransactTime` 应一致 |
+| 证券、频道、序号与时间 | Order 使用 `SecurityID`，Trade 使用 `secid`，其余 `ChannelNo`、`ApplSeqNum`、`sequenceNo`、`clockAtArrival` 和 `TransactTime` 应一致 |
 | 价格与数量 | `Price` 和 `TradePrice` 使用 N13(4) 整数，脚本直接比较文本。源值 `150300` 导出为 `150300`，撤单源值 `0` 导出为 `0`。`100.00` 股对应整数 `100` |
 | 委托类型 | `Side`、`OrderType` 与原数据对应。小写 `u` 统一输出为 `U` |
 | 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。Trade 明细附带 `nts`（累计成交笔数）、`cvl`（累计成交股数）和 `cto`（累计成交额，单位元），仅 `F` 增加这三项 |
@@ -212,7 +212,7 @@ quit
 | 源序号 | `sequenceNo` | `sequenceNo` | 两份 CSV 共用的唯一正整数，允许跳号。回放按此列升序 |
 | 到达时间 | `clockAtArrival` | `clockAtArrival` | 保留非负整数值，暂按微秒解释 |
 | 交易所时间 | `TransactTime` | `TransactTime` | 日内时间 `HHMMSSmmm`，按 `uint64_t` 原样读取并导出 |
-| 证券代码 | `SecurityID` | `SecurityID` | `uint32_t`，两份文件的所有记录使用同一证券代码 |
+| 证券代码 | `SecurityID` | `secid` | `uint32_t`，两份文件的所有记录使用同一证券代码 |
 | 消息记录号 | `ApplSeqNum` | `ApplSeqNum` | 两表均为本条消息的正整数记录号。委托表上同时作为委托号 |
 | 原委托引用 | — | `BidApplSeqNum`、`OfferApplSeqNum` | 成交时两侧均为正数，撤单时仅被撤一侧为正数，另一侧填 0 |
 | 类型 | `OrderType` | `ExecType` | 委托 1 市价、2 限价、U 本方最优，兼容小写 u。成交 F，撤销 4 |
@@ -253,7 +253,7 @@ cmp "$reference" "$output"
 | 快照列 | 第一版取值 | 现场验证方法 |
 | --- | --- | --- |
 | `caa` | 触发该快照的 Order 或撤单 Trade 的 `clockAtArrival` | 核对同一条触发消息的时间值 |
-| `secid` | `trade.csv` 第一条记录的 `SecurityID` | 整个 Snapshot 文件使用同一个证券代码 |
+| `secid` | `trade.csv` 第一条记录的 `secid` | 整个 Snapshot 文件使用同一个证券代码 |
 | `sno` | `sequenceNo` | 选取 `sequenceNo` 和 `ApplSeqNum` 不同的消息核对 |
 | `asn` | 触发消息自身的 `ApplSeqNum` | 撤单取 Trade 自身的编号 |
 | `tst` | `TransactTime` | 按原始整数逐行核对，例如 `93001123` 表示 09:30:01.123 |
@@ -284,7 +284,7 @@ cmp "$reference" "$output"
 1. 收到 `OrderType=1` 时，保存原委托和到达时的对手方最优价，进入 `PendingMarket`。买单记卖一，卖单记买一。`Price` 为零和非零都走这条路径。此时先不动盘口、不输出快照。
 2. 同一证券内，买单以 `BidApplSeqNum`、卖单以 `OfferApplSeqNum` 关联原单的 `ApplSeqNum`。收集关联成交 `F`，累计成交量达到委托量时立即结算。收到关联撤单 `4` 时，核对撤销量等于未成交余量后结算。
 3. 若仍在等待，遇到下一笔新委托、跨交易时段的消息或输入结束时，先结算当前市价单。等待期间收到的无关撤单留到该单结算后按序处理。
-4. 结算时先按价格优先、同价先进先出核对所有 `F` 的对手方委托号、价格和可成交量，再逐笔扣减对手方委托、更新成交统计。一笔市价单有多笔成交也只输出一行原单快照，包含全部即时成交和余量处理结果。所有 Snapshot 的 `secid` 取 `trade.csv` 第一条记录的 `SecurityID`，其余触发字段仍按原事件处理。连续竞价的真实撤单另用该条 Trade 的字段输出一行。
+4. 结算时先按价格优先、同价先进先出核对所有 `F` 的对手方委托号、价格和可成交量，再逐笔扣减对手方委托、更新成交统计。一笔市价单有多笔成交也只输出一行原单快照，包含全部即时成交和余量处理结果。所有 Snapshot 的 `secid` 取 `trade.csv` 第一条记录的 `secid`，其余触发字段仍按原事件处理。若市价单尚未完成就遇到下一笔 Order，先结算其已收到的成交并让下一笔 Order 的 Snapshot 承接盘口状态，不单独输出旧市价单 Snapshot。连续竞价的真实撤单另用该条 Trade 的字段输出一行。
 
 | 结算时已收到的关联回报 | 余量处理 | 快照 |
 | --- | --- | --- |
