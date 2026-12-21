@@ -228,7 +228,11 @@ std::optional<Event> Reader::next() {
 EventReader::EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades) {
     const auto read_events = [this](const std::filesystem::path& path, Input input) {
         Reader reader(path, input);
-        while (auto event = reader.next()) events_.push_back(std::move(*event));
+        while (auto event = reader.next()) {
+            if (input == Input::Trades && !first_trade_security_id_)
+                first_trade_security_id_ = std::get<Trade>(*event).SecurityID;
+            events_.push_back(std::move(*event));
+        }
     };
     read_events(orders, Input::Orders);
     read_events(trades, Input::Trades);

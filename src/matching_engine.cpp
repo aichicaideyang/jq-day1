@@ -83,7 +83,8 @@ void TradeStats::update(Price price, Qty qty) {
 }
 
 void MatchingEngine::emit_snapshot(const auto& message) const {
-    if (snapshot_sink_) snapshot_sink_(make_snapshot(message, book_, stats_));
+    const auto security_id = snapshot_security_id_.value_or(message.SecurityID);
+    if (snapshot_sink_) snapshot_sink_(make_snapshot(message, book_, stats_, security_id));
 }
 
 void MatchingEngine::record_fill(const Fill& fill) {

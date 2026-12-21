@@ -34,13 +34,18 @@ inline void fill_depth(const auto& side, std::array<Price, depth>& prices,
     }
 }
 
-inline Snapshot make_snapshot(const auto& event, const OrderBook& book, const TradeStats& stats) {
-    Snapshot snapshot{event.clockAtArrival, event.SecurityID, event.sequenceNo,
+inline Snapshot make_snapshot(const auto& event, const OrderBook& book,
+                              const TradeStats& stats, SecurityId security_id) {
+    Snapshot snapshot{event.clockAtArrival, security_id, event.sequenceNo,
                       event.ApplSeqNum, event.TransactTime, stats.nts, stats.cvl,
                       stats.cto, stats.lpr, stats.opx};
     fill_depth(book.bids, snapshot.bp, snapshot.bs);
     fill_depth(book.asks, snapshot.ap, snapshot.as);
     return snapshot;
+}
+
+inline Snapshot make_snapshot(const auto& event, const OrderBook& book, const TradeStats& stats) {
+    return make_snapshot(event, book, stats, event.SecurityID);
 }
 
 void write_header(std::ostream& out);

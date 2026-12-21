@@ -54,10 +54,12 @@ public:
     EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades);
     const Event* peek() const;
     std::optional<Event> next();
+    std::optional<SecurityId> first_trade_security_id() const { return first_trade_security_id_; }
 
 private:
     std::vector<Event> events_;
     std::size_t next_event_ = 0;
+    std::optional<SecurityId> first_trade_security_id_;
 };
 
 void write_yuan(std::ostream& output, std::int64_t amount_e4);

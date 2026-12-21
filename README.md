@@ -64,6 +64,16 @@ python3 tools/check_market_sequence.py \
 
 脚本把两份 CSV 按 `sequenceNo` 合并排序，然后检查每条 `OrderType=1` 后面的第一条记录是否来自 `trade.csv`。它分别统计成交 `F`、撤单 `4`、下一条仍为 Order、输入结束和关联委托号不一致的情况。`reference_match` 会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum` 和 `SecurityID`，`ChannelNo` 只写入明细供定位。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要下一条不是 Trade 或关联不一致就返回 1，输入文件格式错误仍返回 2。
 
+要列出重建结果相对参考文件多出的 `caa`，可以运行：
+
+```sh
+python3 tools/find_extra_snapshot_caa.py \
+    "$reference" build/reconstructed.csv \
+    --details build/extra_snapshot_caa.csv
+```
+
+脚本按 `caa` 的出现次数比较两份 Snapshot，输出重建文件中多出的行号、`caa`、`sno`、`asn` 和 `tst`。它也会统计参考文件中缺失的行，便于同时检查行数差异。
+
 | 你做了什么 | 接下来执行什么 |
 | --- | --- |
 | 换数据、调整命令行参数 | 直接运行相应的可执行程序，传入新的文件路径 |
@@ -115,7 +125,7 @@ ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice,TradeQty,OrderApplSeqNum,Order
 
 1. 用日志里的 `ApplSeqNum`、`clockAtArrival` 找到触发错误的消息。若报 `unknown order`，先按买卖委托引用回查原单，确认文件包含开盘集合竞价以及撤单前的委托记录。
 2. 若报 `trade mismatch`，对比 `expected` 和 `actual` 的买卖委托号、原始价格和股数。若有预测成交，还会打印主动委托的编号和到达时间。盘口日志按最优价向外列出最多五档，价格以万分之一元计。
-3. 若显示 `expected none`，检查实际成交引用的主动单类型。若为市价单，按 `sequenceNo` 检查回报是否晚于下一笔委托，并核对频道和委托号。若文件结束时仍有 `unconfirmed` 记录，先查第一笔待确认成交的两侧委托和原始 Trade。
+3. 若显示 `expected none`，检查实际成交引用的主动单类型。若为市价单，按 `sequenceNo` 检查回报是否晚于下一笔委托，并核对委托号。若文件结束时仍有 `unconfirmed` 记录，先查第一笔待确认成交的两侧委托和原始 Trade。
 
 在 [撮合代码](src/matching_engine.cpp) 的 `MatchingEngine::confirm_fill` 里设置条件断点，可以查看当前成交回报和待核对的预测成交。将 `105` 换成出错的成交消息编号。
 
@@ -243,7 +253,7 @@ cmp "$reference" "$output"
 | 快照列 | 第一版取值 | 现场验证方法 |
 | --- | --- | --- |
 | `caa` | 触发该快照的 Order 或撤单 Trade 的 `clockAtArrival` | 核对同一条触发消息的时间值 |
-| `secid` | `SecurityID` | 用三个标的分别核对证券代码 |
+| `secid` | `trade.csv` 第一条记录的 `SecurityID` | 整个 Snapshot 文件使用同一个证券代码 |
 | `sno` | `sequenceNo` | 选取 `sequenceNo` 和 `ApplSeqNum` 不同的消息核对 |
 | `asn` | 触发消息自身的 `ApplSeqNum` | 撤单取 Trade 自身的编号 |
 | `tst` | `TransactTime` | 按原始整数逐行核对，例如 `93001123` 表示 09:30:01.123 |
@@ -272,9 +282,9 @@ cmp "$reference" "$output"
 直接运行第 1 节的 `reconstruct` 即可。CSV 读取端先按 `sequenceNo` 排序，撮合引擎逐条接收事件。默认模式处理市价单时无需提前读取后续消息。以下规则用于拟合参考快照，仍需真实数据验证。
 
 1. 收到 `OrderType=1` 时，保存原委托和到达时的对手方最优价，进入 `PendingMarket`。买单记卖一，卖单记买一。`Price` 为零和非零都走这条路径。此时先不动盘口、不输出快照。
-2. 同一证券、同一频道内，买单以 `BidApplSeqNum`、卖单以 `OfferApplSeqNum` 关联原单的 `ApplSeqNum`。收集关联成交 `F`，累计成交量达到委托量时立即结算。收到关联撤单 `4` 时，核对撤销量等于未成交余量后结算。
+2. 同一证券内，买单以 `BidApplSeqNum`、卖单以 `OfferApplSeqNum` 关联原单的 `ApplSeqNum`。收集关联成交 `F`，累计成交量达到委托量时立即结算。收到关联撤单 `4` 时，核对撤销量等于未成交余量后结算。
 3. 若仍在等待，遇到下一笔新委托、跨交易时段的消息或输入结束时，先结算当前市价单。等待期间收到的无关撤单留到该单结算后按序处理。
-4. 结算时先按价格优先、同价先进先出核对所有 `F` 的对手方委托号、价格和可成交量，再逐笔扣减对手方委托、更新成交统计。一笔市价单有多笔成交也只输出一行原单快照，包含全部即时成交和余量处理结果。`caa`、`secid`、`sno`、`asn`、`tst` 均取原 Order。连续竞价的真实撤单另用该条 Trade 的字段输出一行。
+4. 结算时先按价格优先、同价先进先出核对所有 `F` 的对手方委托号、价格和可成交量，再逐笔扣减对手方委托、更新成交统计。一笔市价单有多笔成交也只输出一行原单快照，包含全部即时成交和余量处理结果。所有 Snapshot 的 `secid` 取 `trade.csv` 第一条记录的 `SecurityID`，其余触发字段仍按原事件处理。连续竞价的真实撤单另用该条 Trade 的字段输出一行。
 
 | 结算时已收到的关联回报 | 余量处理 | 快照 |
 | --- | --- | --- |
