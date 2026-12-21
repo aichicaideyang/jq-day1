@@ -302,8 +302,12 @@ void MatchingEngine::process_market_report(const Trade& trade) {
     market.fills.push_back(trade);
     market.filled_qty += trade.TradeQty;
     if (market.filled_qty == market.order.OrderQty) {
-        finalize_market();
+        const Order snapshot_order = market.order;
+        const auto deferred_cancels = market.deferred_cancels;
+        finalize_market(false, false, false);
         release_frozen();
+        emit_snapshot(snapshot_order);
+        for (const auto& cancel : deferred_cancels) process_cancel(cancel);
     }
 }
 
@@ -336,7 +340,8 @@ void MatchingEngine::apply_market(const PendingMarket& market, bool cancelled,
     if (emit_order_snapshot) emit_snapshot(order);
 }
 
-void MatchingEngine::finalize_market(bool cancelled, bool emit_order_snapshot) {
+void MatchingEngine::finalize_market(bool cancelled, bool emit_order_snapshot,
+                                     bool process_deferred_cancels) {
     if (!pending_market_) return;
     const auto& market = *pending_market_;
     // A market order without fills has no book effect or order snapshot.
@@ -346,7 +351,9 @@ void MatchingEngine::finalize_market(bool cancelled, bool emit_order_snapshot) {
         else
             apply_market(market, cancelled, emit_order_snapshot, book_.asks, book_.bids);
     }
-    for (const auto& cancel : market.deferred_cancels) process_cancel(cancel);
+    if (process_deferred_cancels) {
+        for (const auto& cancel : market.deferred_cancels) process_cancel(cancel);
+    }
     pending_market_.reset();
 }
 
