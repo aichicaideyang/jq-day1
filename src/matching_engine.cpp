@@ -360,7 +360,7 @@ void MatchingEngine::confirm_fill(const Trade& trade) {
         const auto expected = pending_fills_.empty() ? "none" : describe(pending_fills_.front());
         const auto actual = describe(trade.BidApplSeqNum, trade.OfferApplSeqNum,
                                      trade.TradePrice, trade.TradeQty);
-        throw std::runtime_error("trade mismatch\n  expected " + expected + "\n  actual   " + actual);
+        throw TradeMismatch("trade mismatch\n  expected " + expected + "\n  actual   " + actual);
     }
     pending_fills_.pop_front();
 }

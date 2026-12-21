@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -46,6 +47,11 @@ struct Fill {
 };
 
 enum class MarketMode { Reported, OppositeBest, Sweep };
+
+class TradeMismatch final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 struct Snapshot;
 

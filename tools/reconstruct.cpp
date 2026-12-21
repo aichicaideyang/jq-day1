@@ -2,6 +2,7 @@
 #include "jq/matching_engine.hpp"
 #include "jq/snapshot.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -98,13 +99,71 @@ int replay(const char* orders, const char* trades, const char* output,
     }
     std::uint64_t events = 0, snapshots = 0;
     std::optional<jq::SecurityId> security = reader.first_trade_secid();
-    engine.set_snapshot_sink([&](const jq::Snapshot& snapshot) {
+    std::optional<std::uint64_t> active_transact_time;
+    std::vector<jq::Trade> deferred_trades;
+    std::optional<jq::Trade> deferred_anchor;
+    std::vector<jq::Seq> deferred_cancel_sequences;
+    std::string deferred_error;
+    std::uint64_t deferred_initial_trades = 0;
+    std::vector<jq::Snapshot> held_snapshots;
+    bool hold_snapshots = false;
+
+    const auto write_snapshot = [&](const jq::Snapshot& snapshot) {
         jq::write_snapshot(out, snapshot);
         ++snapshots;
+    };
+    engine.set_snapshot_sink([&](const jq::Snapshot& snapshot) {
+        if (hold_snapshots)
+            held_snapshots.push_back(snapshot);
+        else
+            write_snapshot(snapshot);
     });
 
     try {
+        const auto flush_deferred_trades = [&]() {
+            if (deferred_trades.empty()) return;
+            if (deferred_cancel_sequences.empty())
+                throw std::runtime_error(deferred_error);
+
+            for (const auto& trade : deferred_trades) {
+                try {
+                    engine.process(trade);
+                } catch (const jq::TradeMismatch& error) {
+                    throw std::runtime_error(error.what());
+                }
+            }
+
+            bool anchor_applied = false;
+            for (auto snapshot : held_snapshots) {
+                if (!anchor_applied && deferred_anchor &&
+                    std::ranges::find(deferred_cancel_sequences, snapshot.sno) !=
+                        deferred_cancel_sequences.end() &&
+                    snapshot.nts > deferred_initial_trades) {
+                    snapshot.caa = deferred_anchor->clockAtArrival;
+                    snapshot.sno = deferred_anchor->sequenceNo;
+                    snapshot.asn = deferred_anchor->ApplSeqNum;
+                    snapshot.tst = deferred_anchor->TransactTime;
+                    anchor_applied = true;
+                }
+                write_snapshot(snapshot);
+            }
+
+            deferred_trades.clear();
+            deferred_anchor.reset();
+            deferred_cancel_sequences.clear();
+            deferred_error.clear();
+            deferred_initial_trades = 0;
+            held_snapshots.clear();
+            hold_snapshots = false;
+        };
+
         while (auto event = reader.next()) {
+            const auto event_transact_time = std::visit(
+                [](const auto& message) { return message.TransactTime; }, *event);
+            if (active_transact_time && event_transact_time != *active_transact_time)
+                flush_deferred_trades();
+            active_transact_time = event_transact_time;
+
             std::visit([&](const auto& msg) {
                 if (!security) security = msg.secid;
                 try {
@@ -115,7 +174,28 @@ int replay(const char* orders, const char* trades, const char* output,
                                              msg.OrderType == jq::OrderType::Market;
                         engine.process(msg, predict ? std::get_if<jq::Trade>(reader.peek()) : nullptr);
                     } else {
-                        engine.process(msg);
+                        if (!deferred_trades.empty() && msg.ExecType == jq::ExecutionType::Trade) {
+                            deferred_trades.push_back(msg);
+                        } else {
+                            try {
+                                engine.process(msg);
+                            } catch (const jq::TradeMismatch& mismatch) {
+                                if (!cyb_freezing || !jq::is_continuous(msg.TransactTime))
+                                    throw;
+                                const bool first_deferred_trade = deferred_trades.empty();
+                                deferred_trades.push_back(msg);
+                                if (first_deferred_trade) {
+                                    deferred_anchor = msg;
+                                    deferred_error = mismatch.what();
+                                    deferred_initial_trades = engine.stats().nts;
+                                }
+                                hold_snapshots = true;
+                            }
+                            if (!deferred_trades.empty() &&
+                                msg.ExecType == jq::ExecutionType::Cancel) {
+                                deferred_cancel_sequences.push_back(msg.sequenceNo);
+                            }
+                        }
                     }
                 } catch (const std::exception&) {
                     print_event(msg);
@@ -129,6 +209,7 @@ int replay(const char* orders, const char* trades, const char* output,
                 ++events;
             }, *event);
         }
+        flush_deferred_trades();
         engine.finish();
     } catch (const std::exception& error) {
         std::cerr << "reconstruct: " << error.what() << '\n';
