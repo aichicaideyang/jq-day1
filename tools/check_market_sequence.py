@@ -31,7 +31,6 @@ def references_order(order, trade):
         and order_id is not None
         and reference == order_id
         and trade.get("SecurityID") == order.get("SecurityID")
-        and trade.get("ChannelNo") == order.get("ChannelNo")
     )
 
 

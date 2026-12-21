@@ -37,8 +37,7 @@ bool can_fill_entire_order(const Order& order, const auto& opposite) {
 
 bool references_order(const Order& order, const Trade& trade) {
     const auto id = order.Side == Side::Buy ? trade.BidApplSeqNum : trade.OfferApplSeqNum;
-    return trade.SecurityID == order.SecurityID && trade.ChannelNo == order.ChannelNo &&
-           id == order.ApplSeqNum;
+    return trade.SecurityID == order.SecurityID && id == order.ApplSeqNum;
 }
 
 // Validate the complete batch against the original queues before changing the book.

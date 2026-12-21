@@ -62,7 +62,7 @@ python3 tools/check_market_sequence.py \
     --details build/market_sequence.csv
 ```
 
-脚本把两份 CSV 按 `sequenceNo` 合并排序，然后检查每条 `OrderType=1` 后面的第一条记录是否来自 `trade.csv`。它分别统计成交 `F`、撤单 `4`、下一条仍为 Order、输入结束和关联委托号不一致的情况。`reference_match` 还会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum`，以及 `SecurityID` 和 `ChannelNo`。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要下一条不是 Trade 或关联不一致就返回 1，输入文件格式错误仍返回 2。
+脚本把两份 CSV 按 `sequenceNo` 合并排序，然后检查每条 `OrderType=1` 后面的第一条记录是否来自 `trade.csv`。它分别统计成交 `F`、撤单 `4`、下一条仍为 Order、输入结束和关联委托号不一致的情况。`reference_match` 会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum` 和 `SecurityID`，`ChannelNo` 只写入明细供定位。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要下一条不是 Trade 或关联不一致就返回 1，输入文件格式错误仍返回 2。
 
 | 你做了什么 | 接下来执行什么 |
 | --- | --- |
