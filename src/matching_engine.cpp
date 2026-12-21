@@ -129,7 +129,13 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
     case OrderType::Limit:
         break;
     case OrderType::OwnBest:
-        if (own.empty()) return true;
+        if (own.empty()) {
+            // The exchange cancels an own-best order when its own side has no quote.
+            // Keep the order snapshot behavior, but let the later 4 report use the
+            // automatic-cancellation index instead of looking in the book.
+            expect_full_cancel(order);
+            return true;
+        }
         order.Price = own.best_price();
         break;
     case OrderType::Market:
