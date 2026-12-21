@@ -7,14 +7,12 @@ import sys
 from collections import Counter
 
 
-def read_csv(path, source_name, required, security_columns=()):
+def read_csv(path, source_name, required):
     rows = []
     with open(path, encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(source)
         fieldnames = set(reader.fieldnames or [])
         missing = sorted(set(required) - fieldnames)
-        if security_columns and not fieldnames.intersection(security_columns):
-            missing.append(" or ".join(security_columns))
         if reader.fieldnames is None or missing:
             raise ValueError(f"{path}: missing columns {', '.join(missing)}")
         for line, row in enumerate(reader, 2):
@@ -33,7 +31,7 @@ def references_order(order, trade):
         side in {"1", "2"}
         and order_id is not None
         and reference == order_id
-        and trade.get("secid", trade.get("SecurityID")) == order.get("SecurityID")
+        and trade.get("secid") == order.get("secid")
     )
 
 
@@ -68,8 +66,8 @@ def main():
                 "Side",
                 "OrderType",
                 "ChannelNo",
+                "secid",
             },
-            security_columns=("secid", "SecurityID"),
         )
         trade_events = read_csv(
             args.trades,
@@ -81,8 +79,8 @@ def main():
                 "BidApplSeqNum",
                 "OfferApplSeqNum",
                 "ChannelNo",
+                "secid",
             },
-            security_columns=("secid", "SecurityID"),
         )
         events = sorted(order_events + trade_events, key=lambda event: event[0])
         duplicate_sequences = [
@@ -140,7 +138,7 @@ def main():
                         "order_ApplSeqNum": order.get("ApplSeqNum", ""),
                         "Side": order.get("Side", ""),
                         "order_ChannelNo": order.get("ChannelNo", ""),
-                        "order_SecurityID": order.get("SecurityID", ""),
+                        "order_secid": order.get("secid", ""),
                         "next_sequenceNo": next_sequence,
                         "next_source": next_source,
                         "next_trade_line": next_line if next_source == "trade" else "",
@@ -148,9 +146,7 @@ def main():
                         "BidApplSeqNum": next_trade.get("BidApplSeqNum", ""),
                         "OfferApplSeqNum": next_trade.get("OfferApplSeqNum", ""),
                         "trade_ChannelNo": next_trade.get("ChannelNo", ""),
-                        "trade_SecurityID": next_trade.get(
-                            "secid", next_trade.get("SecurityID", "")
-                        ),
+                        "trade_secid": next_trade.get("secid", ""),
                         "reference_match": reference_match,
                         "result": result,
                     }
@@ -181,7 +177,7 @@ def main():
                         "order_ApplSeqNum",
                         "Side",
                         "order_ChannelNo",
-                        "order_SecurityID",
+                        "order_secid",
                         "next_sequenceNo",
                         "next_source",
                         "next_trade_line",
@@ -189,7 +185,7 @@ def main():
                         "BidApplSeqNum",
                         "OfferApplSeqNum",
                         "trade_ChannelNo",
-                        "trade_SecurityID",
+                        "trade_secid",
                         "reference_match",
                         "result",
                     ],

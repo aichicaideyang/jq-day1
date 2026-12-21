@@ -37,7 +37,7 @@ bool can_fill_entire_order(const Order& order, const auto& opposite) {
 
 bool references_order(const Order& order, const Trade& trade) {
     const auto id = order.Side == Side::Buy ? trade.BidApplSeqNum : trade.OfferApplSeqNum;
-    return trade.SecurityID == order.SecurityID && id == order.ApplSeqNum;
+    return trade.secid == order.secid && id == order.ApplSeqNum;
 }
 
 // Validate the complete batch against the original queues before changing the book.
@@ -83,8 +83,8 @@ void TradeStats::update(Price price, Qty qty) {
 }
 
 void MatchingEngine::emit_snapshot(const auto& message) const {
-    const auto security_id = snapshot_security_id_.value_or(message.SecurityID);
-    if (snapshot_sink_) snapshot_sink_(make_snapshot(message, book_, stats_, security_id));
+    const auto secid = snapshot_secid_.value_or(message.secid);
+    if (snapshot_sink_) snapshot_sink_(make_snapshot(message, book_, stats_, secid));
 }
 
 void MatchingEngine::record_fill(const Fill& fill) {

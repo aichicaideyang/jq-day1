@@ -39,7 +39,7 @@ void apply(const jq::Trade& trade, Totals& totals) {
 
 // Preserve the two clocks and both sequence numbers for snapshot comparisons.
 void trace_metadata(const auto& row) {
-    std::cout << row.SecurityID << ',' << row.ChannelNo << ',' << row.sequenceNo << ','
+    std::cout << row.secid << ',' << row.ChannelNo << ',' << row.sequenceNo << ','
               << row.ApplSeqNum << ',' << row.clockAtArrival << ',' << row.TransactTime << ',';
 }
 
@@ -47,14 +47,14 @@ void check_security(jq::SecurityId id, Totals& totals) {
     if (totals.orders == 0 && totals.trades == 0 && totals.cancels == 0) {
         totals.security = id;
     }
-    if (id != totals.security) throw std::invalid_argument("SecurityID: expected a single security");
+    if (id != totals.security) throw std::invalid_argument("secid: expected a single security");
 }
 
 void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
     while (const auto event = reader.next()) {
         try {
             if (const auto* order = std::get_if<jq::Order>(&*event)) {
-                check_security(order->SecurityID, totals);
+                check_security(order->secid, totals);
                 ++totals.orders;
                 if (trace == Trace::Orders) {
                     trace_metadata(*order);
@@ -64,7 +64,7 @@ void inspect(jq::Reader& reader, Totals& totals, Trace trace) {
                 }
             } else {
                 const auto& trade = std::get<jq::Trade>(*event);
-                check_security(trade.SecurityID, totals);
+                check_security(trade.secid, totals);
                 apply(trade, totals);
                 if (trace == Trace::Trades) {
                     trace_metadata(trade);
@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
         Totals totals;
         if (trace != Trace::None) {
             if (trace == Trace::Orders) {
-                std::cout << "SecurityID,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
+                std::cout << "secid,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";
                 std::cout << "Side,OrderType,Price,OrderQty\n";
             } else {
                 std::cout << "secid,ChannelNo,sequenceNo,ApplSeqNum,clockAtArrival,TransactTime,";

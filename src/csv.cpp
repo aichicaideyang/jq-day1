@@ -146,16 +146,13 @@ void Reader::read_header() {
     c.ChannelNo = required("ChannelNo");
     c.ApplSeqNum = required("ApplSeqNum");
     c.TransactTime = required("TransactTime");
+    c.secid = required("secid");
     if (input_ == Input::Orders) {
-        c.SecurityID = required("SecurityID");
         c.Side = required("Side");
         c.OrderType = required("OrderType");
         c.Price = required("Price");
         c.OrderQty = required("OrderQty");
     } else {
-        const auto secid = headings.find("secid");
-        c.SecurityID = secid == headings.end() ? required("SecurityID")
-                                               : Column{"secid", secid->second};
         c.ExecType = required("ExecType");
         c.BidApplSeqNum = required("BidApplSeqNum");
         c.OfferApplSeqNum = required("OfferApplSeqNum");
@@ -179,7 +176,7 @@ Event Reader::parse() const {
         row.clockAtArrival = parse_integer<std::int64_t>(field(c.clockAtArrival), c.clockAtArrival.name);
         if (row.clockAtArrival < 0) invalid(c.clockAtArrival.name, "must be nonnegative");
         row.TransactTime = parse_integer<std::uint64_t>(field(c.TransactTime), c.TransactTime.name);
-        row.SecurityID = parse_integer<SecurityId>(field(c.SecurityID), c.SecurityID.name);
+        row.secid = parse_integer<SecurityId>(field(c.secid), c.secid.name);
     };
     if (input_ == Input::Orders) {
         Order order;
@@ -231,8 +228,8 @@ EventReader::EventReader(const std::filesystem::path& orders, const std::filesys
     const auto read_events = [this](const std::filesystem::path& path, Input input) {
         Reader reader(path, input);
         while (auto event = reader.next()) {
-            if (input == Input::Trades && !first_trade_security_id_)
-                first_trade_security_id_ = std::get<Trade>(*event).SecurityID;
+            if (input == Input::Trades && !first_trade_secid_)
+                first_trade_secid_ = std::get<Trade>(*event).secid;
             events_.push_back(std::move(*event));
         }
     };

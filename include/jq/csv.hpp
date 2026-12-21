@@ -37,7 +37,7 @@ private:
         std::size_t index = std::string_view::npos;
     };
     struct Columns {
-        Column sequenceNo, clockAtArrival, ChannelNo, TransactTime, SecurityID, ApplSeqNum;
+        Column sequenceNo, clockAtArrival, ChannelNo, TransactTime, secid, ApplSeqNum;
         Column Side, OrderType, Price, OrderQty;
         Column ExecType, BidApplSeqNum, OfferApplSeqNum, TradePrice, TradeQty;
     } columns_;
@@ -54,12 +54,12 @@ public:
     EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades);
     const Event* peek() const;
     std::optional<Event> next();
-    std::optional<SecurityId> first_trade_security_id() const { return first_trade_security_id_; }
+    std::optional<SecurityId> first_trade_secid() const { return first_trade_secid_; }
 
 private:
     std::vector<Event> events_;
     std::size_t next_event_ = 0;
-    std::optional<SecurityId> first_trade_security_id_;
+    std::optional<SecurityId> first_trade_secid_;
 };
 
 void write_yuan(std::ostream& output, std::int64_t amount_e4);

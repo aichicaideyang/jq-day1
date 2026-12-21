@@ -16,7 +16,7 @@ struct Order {
     Seq sequenceNo{};
     std::int64_t clockAtArrival{};
     Channel ChannelNo{};
-    SecurityId SecurityID{};
+    SecurityId secid{};
     std::uint64_t TransactTime{};
     OrderId ApplSeqNum{};     // also the order ID referenced by executions
     jq::Side Side{};
@@ -33,7 +33,7 @@ struct Trade {
     Seq sequenceNo{};
     std::int64_t clockAtArrival{};
     Channel ChannelNo{};
-    SecurityId SecurityID{};
+    SecurityId secid{};
     std::uint64_t TransactTime{};
     Seq ApplSeqNum{}; // this message's number, independent of both order references
     ExecutionType ExecType{};

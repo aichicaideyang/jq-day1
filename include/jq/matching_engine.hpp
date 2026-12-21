@@ -57,7 +57,7 @@ public:
 
     void set_fill_sink(FillSink sink) { fill_sink_ = std::move(sink); }
     void set_snapshot_sink(SnapshotSink sink) { snapshot_sink_ = std::move(sink); }
-    void set_snapshot_security_id(SecurityId security_id) { snapshot_security_id_ = security_id; }
+    void set_snapshot_secid(SecurityId secid) { snapshot_secid_ = secid; }
     // The optional lookahead is used only by the two predictive comparison modes.
     // False means deferred or discarded. Only the snapshot sink determines output.
     bool process(Order order, const Trade* next_trade = nullptr);
@@ -86,7 +86,7 @@ private:
     std::unordered_map<OrderId, Qty> cancelled_bids_, cancelled_asks_;
     FillSink fill_sink_;
     SnapshotSink snapshot_sink_;
-    std::optional<SecurityId> snapshot_security_id_;
+    std::optional<SecurityId> snapshot_secid_;
 
     bool submit(Order& order, auto& own, auto& opposite);
     void match(Order& order, auto& own, auto& opposite);

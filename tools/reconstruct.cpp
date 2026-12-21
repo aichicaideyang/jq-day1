@@ -87,15 +87,15 @@ int replay(const char* orders, const char* trades, const char* output,
     }
 
     jq::MatchingEngine engine(mode);
-    if (const auto security_id = reader.first_trade_security_id())
-        engine.set_snapshot_security_id(*security_id);
+    if (const auto secid = reader.first_trade_secid())
+        engine.set_snapshot_secid(*secid);
     if (fill_trace) {
         engine.set_fill_sink([&fills](const jq::Fill& fill, const jq::TradeStats& stats) {
             write_fill_trace(fills, fill, stats);
         });
     }
     std::uint64_t events = 0, snapshots = 0;
-    std::optional<jq::SecurityId> security = reader.first_trade_security_id();
+    std::optional<jq::SecurityId> security = reader.first_trade_secid();
     engine.set_snapshot_sink([&](const jq::Snapshot& snapshot) {
         jq::write_snapshot(out, snapshot);
         ++snapshots;
@@ -104,10 +104,10 @@ int replay(const char* orders, const char* trades, const char* output,
     try {
         while (auto event = reader.next()) {
             std::visit([&](const auto& msg) {
-                if (!security) security = msg.SecurityID;
+                if (!security) security = msg.secid;
                 try {
-                    if (msg.SecurityID != *security)
-                        throw std::invalid_argument("expected a single SecurityID");
+                    if (msg.secid != *security)
+                        throw std::invalid_argument("expected a single secid");
                     if constexpr (std::is_same_v<std::decay_t<decltype(msg)>, jq::Order>) {
                         const bool predict = mode != jq::MarketMode::Reported &&
                                              msg.OrderType == jq::OrderType::Market;

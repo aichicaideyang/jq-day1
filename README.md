@@ -62,7 +62,7 @@ python3 tools/check_market_sequence.py \
     --details build/market_sequence.csv
 ```
 
-脚本把两份 CSV 按 `sequenceNo` 合并排序，然后检查每条 `OrderType=1` 后面的第一条记录是否来自 `trade.csv`。它分别统计成交 `F`、撤单 `4`、下一条仍为 Order、输入结束和关联委托号不一致的情况。`reference_match` 会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum` 和证券代码，Order 使用 `SecurityID`，Trade 使用 `secid`，`ChannelNo` 只写入明细供定位。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要下一条不是 Trade 或关联不一致就返回 1，输入文件格式错误仍返回 2。
+脚本把两份 CSV 按 `sequenceNo` 合并排序，然后检查每条 `OrderType=1` 后面的第一条记录是否来自 `trade.csv`。它分别统计成交 `F`、撤单 `4`、下一条仍为 Order、输入结束和关联委托号不一致的情况。`reference_match` 会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum` 和 `secid`，`ChannelNo` 只写入明细供定位。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要下一条不是 Trade 或关联不一致就返回 1，输入文件格式错误仍返回 2。
 
 要列出重建结果相对参考文件多出的 `caa`，可以运行：
 
@@ -97,7 +97,7 @@ python3 tools/compare_trade.py "$trades" build/trade_trace.csv
 | 检查项 | 预期关系 |
 | --- | --- |
 | 行数 | 去掉表头后，委托行数等于 `orders`，成交撤单行数等于 `trades + cancels` |
-| 证券、频道、序号与时间 | Order 使用 `SecurityID`，Trade 使用 `secid`，其余 `ChannelNo`、`ApplSeqNum`、`sequenceNo`、`clockAtArrival` 和 `TransactTime` 应一致 |
+| 证券、频道、序号与时间 | 两份文件均使用 `secid`，其余 `ChannelNo`、`ApplSeqNum`、`sequenceNo`、`clockAtArrival` 和 `TransactTime` 应一致 |
 | 价格与数量 | `Price` 和 `TradePrice` 使用 N13(4) 整数，脚本直接比较文本。源值 `150300` 导出为 `150300`，撤单源值 `0` 导出为 `0`。`100.00` 股对应整数 `100` |
 | 委托类型 | `Side`、`OrderType` 与原数据对应。小写 `u` 统一输出为 `U` |
 | 成交与撤单 | 按 `ExecType`、`BidApplSeqNum` 和 `OfferApplSeqNum` 逐项核对。Trade 明细附带 `nts`（累计成交笔数）、`cvl`（累计成交股数）和 `cto`（累计成交额，单位元），仅 `F` 增加这三项 |
@@ -212,7 +212,7 @@ quit
 | 源序号 | `sequenceNo` | `sequenceNo` | 两份 CSV 共用的唯一正整数，允许跳号。回放按此列升序 |
 | 到达时间 | `clockAtArrival` | `clockAtArrival` | 保留非负整数值，暂按微秒解释 |
 | 交易所时间 | `TransactTime` | `TransactTime` | 日内时间 `HHMMSSmmm`，按 `uint64_t` 原样读取并导出 |
-| 证券代码 | `SecurityID` | `secid` | `uint32_t`，两份文件的所有记录使用同一证券代码 |
+| 证券代码 | `secid` | `secid` | `uint32_t`，两份文件的所有记录使用同一证券代码 |
 | 消息记录号 | `ApplSeqNum` | `ApplSeqNum` | 两表均为本条消息的正整数记录号。委托表上同时作为委托号 |
 | 原委托引用 | — | `BidApplSeqNum`、`OfferApplSeqNum` | 成交时两侧均为正数，撤单时仅被撤一侧为正数，另一侧填 0 |
 | 类型 | `OrderType` | `ExecType` | 委托 1 市价、2 限价、U 本方最优，兼容小写 u。成交 F，撤销 4 |
@@ -225,7 +225,7 @@ quit
 
 Order 和 Trade CSV 的价格使用 N13(4) 原始整数，例如 `150300` 表示 15.03 元。参考快照的价格以元表示。`TransactTime` 只含时、分、秒和毫秒，省略前导零。例如 `93001123` 表示 `09:30:01.123`。
 
-字段位宽按输入范围和计算范围选取。`SecurityID` 和 `ChannelNo` 是非负标识，32 位足够。`sequenceNo`、`ApplSeqNum` 及两侧委托引用用 `uint64_t` 容纳大序号。`TransactTime` 用 `uint64_t` 存储数字编码。`clockAtArrival` 用 `int64_t`，便于表示带符号的时间差。价格、数量和成交额内部用 `int64_t` 定点或整数表示，支持计算差值以及累计较大的股数和金额。
+字段位宽按输入范围和计算范围选取。`secid` 和 `ChannelNo` 是非负标识，32 位足够。`sequenceNo`、`ApplSeqNum` 及两侧委托引用用 `uint64_t` 容纳大序号。`TransactTime` 用 `uint64_t` 存储数字编码。`clockAtArrival` 用 `int64_t`，便于表示带符号的时间差。价格、数量和成交额内部用 `int64_t` 定点或整数表示，支持计算差值以及累计较大的股数和金额。
 
 股票成交量的业务单位是股。深交所原始 Binary 协议的 `Qty` 为 N15(2)，100 股直接导出为原始整数时写作 `10000`。当前解析要求 CSV 数量已经换算成股。`inspect` 从 `ExecType=F` 记录累计成交量和金额。
 
