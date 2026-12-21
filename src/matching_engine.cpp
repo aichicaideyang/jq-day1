@@ -263,8 +263,8 @@ bool MatchingEngine::process(Order order, const Trade* next_trade) {
     }
     const bool accepted = order.Side == Side::Buy ? submit(order, book_.bids, book_.asks)
                                                   : submit(order, book_.asks, book_.bids);
-    if (accepted && is_continuous(order.TransactTime)) emit_snapshot(order);
     release_frozen();
+    if (accepted && is_continuous(order.TransactTime)) emit_snapshot(order);
     return accepted;
 }
 
