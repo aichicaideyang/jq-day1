@@ -178,7 +178,7 @@ void MatchingEngine::process_market_report(const Trade& trade) {
             throw std::runtime_error("cancel quantity mismatch for order " +
                                      std::to_string(market.order.ApplSeqNum) + ", expected " +
                                      std::to_string(remaining) + ", actual " + std::to_string(trade.TradeQty));
-        finalize_market(true);
+        finalize_market(true, false);
         emit_snapshot(trade);
         return;
     }
