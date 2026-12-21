@@ -69,6 +69,7 @@ public:
 
 private:
     struct PendingMarket {
+        // Reported market and own-best orders wait for execution reports.
         Order order;
         Price initial_best;
         Qty filled_qty = 0;

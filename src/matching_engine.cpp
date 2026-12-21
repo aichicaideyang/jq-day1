@@ -129,6 +129,11 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
     case OrderType::Limit:
         break;
     case OrderType::OwnBest:
+        if (market_mode_ == MarketMode::Reported) {
+            const Price best = own.empty() ? 0 : own.best_price();
+            pending_market_ = PendingMarket{order, best};
+            return false;
+        }
         if (own.empty()) return true;
         order.Price = own.best_price();
         break;
@@ -222,7 +227,7 @@ void MatchingEngine::apply_market(const PendingMarket& market, bool cancelled,
 void MatchingEngine::finalize_market(bool cancelled, bool emit_order_snapshot) {
     if (!pending_market_) return;
     const auto& market = *pending_market_;
-    // A market order without fills has no book effect or order snapshot.
+    // A reported order without fills has no book effect or order snapshot.
     if (!market.fills.empty()) {
         if (market.order.Side == Side::Buy)
             apply_market(market, cancelled, emit_order_snapshot, book_.bids, book_.asks);
