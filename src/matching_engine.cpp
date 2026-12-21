@@ -237,7 +237,6 @@ void MatchingEngine::release_frozen() {
                 match(order, book_.bids, book_.asks);
             else
                 match(order, book_.asks, book_.bids);
-            emit_snapshot(order);
             released = true;
             break;
         }
