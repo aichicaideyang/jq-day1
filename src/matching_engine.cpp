@@ -167,9 +167,20 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
 
 bool MatchingEngine::outside_price_cage(const Order& order) const {
     if (!price_cage_enabled_ || order.OrderType != OrderType::Limit ||
-        !is_continuous(order.TransactTime) || stats_.lpr <= 0) {
+        !is_continuous(order.TransactTime)) {
         return false;
     }
+
+    Price base = 0;
+    if (order.Side == Side::Buy) {
+        if (!book_.asks.empty()) base = book_.asks.best_price();
+        else if (!book_.bids.empty()) base = book_.bids.best_price();
+    } else {
+        if (!book_.bids.empty()) base = book_.bids.best_price();
+        else if (!book_.asks.empty()) base = book_.asks.best_price();
+    }
+    if (base <= 0) base = stats_.lpr;
+    if (base <= 0) return false;
 
     const auto round_ratio_to_tick = [this](Price base, Price numerator) {
         const Price denominator = 100 * price_tick_size_;
@@ -179,10 +190,10 @@ bool MatchingEngine::outside_price_cage(const Order& order) const {
         const Price rounded = quotient + (remainder * 2 >= denominator ? 1 : 0);
         return rounded * price_tick_size_;
     };
-    const Price upper_by_percent = round_ratio_to_tick(stats_.lpr, 102);
-    const Price lower_by_percent = round_ratio_to_tick(stats_.lpr, 98);
-    const Price upper = std::max(upper_by_percent, stats_.lpr + price_tick_size_);
-    const Price lower = std::max<Price>(0, std::min(lower_by_percent, stats_.lpr - price_tick_size_));
+    const Price upper_by_percent = round_ratio_to_tick(base, 102);
+    const Price lower_by_percent = round_ratio_to_tick(base, 98);
+    const Price upper = std::max(upper_by_percent, base + price_tick_size_);
+    const Price lower = std::max<Price>(0, std::min(lower_by_percent, base - price_tick_size_));
     return order.Side == Side::Buy ? order.Price > upper : order.Price < lower;
 }
 
@@ -212,7 +223,7 @@ bool MatchingEngine::cancel_frozen(const Trade& trade) {
 }
 
 void MatchingEngine::release_frozen() {
-    if (!price_cage_enabled_ || frozen_orders_.empty() || stats_.lpr <= 0) return;
+    if (!price_cage_enabled_ || frozen_orders_.empty()) return;
 
     for (;;) {
         bool released = false;
@@ -248,6 +259,7 @@ bool MatchingEngine::process(Order order, const Trade* next_trade) {
     }
     if (price_cage_enabled_ && outside_price_cage(order)) {
         freeze(order);
+        if (is_continuous(order.TransactTime)) emit_snapshot(order);
         return false;
     }
     const bool accepted = order.Side == Side::Buy ? submit(order, book_.bids, book_.asks)
