@@ -292,8 +292,8 @@ void MatchingEngine::process_market_report(const Trade& trade) {
                                      std::to_string(market.order.ApplSeqNum) + ", expected " +
                                      std::to_string(remaining) + ", actual " + std::to_string(trade.TradeQty));
         finalize_market(true, false);
-        emit_snapshot(trade);
         release_frozen();
+        emit_snapshot(trade);
         return;
     }
     if (trade.TradeQty > remaining)
@@ -379,10 +379,20 @@ void MatchingEngine::process_cancel(const Trade& trade) {
                                      ", expected " + std::to_string(it->second) +
                                      ", actual " + std::to_string(trade.TradeQty));
         cancelled.erase(it);
-    } else if (buy) {
-        book_.bids.reduce(id, trade.TradeQty);
     } else {
-        book_.asks.reduce(id, trade.TradeQty);
+        bool best_changed = false;
+        if (buy) {
+            const Price previous_best = book_.bids.empty() ? 0 : book_.bids.best_price();
+            book_.bids.reduce(id, trade.TradeQty);
+            const Price current_best = book_.bids.empty() ? 0 : book_.bids.best_price();
+            best_changed = previous_best != current_best;
+        } else {
+            const Price previous_best = book_.asks.empty() ? 0 : book_.asks.best_price();
+            book_.asks.reduce(id, trade.TradeQty);
+            const Price current_best = book_.asks.empty() ? 0 : book_.asks.best_price();
+            best_changed = previous_best != current_best;
+        }
+        if (best_changed) release_frozen();
     }
     if (is_continuous(trade.TransactTime)) emit_snapshot(trade);
 }
