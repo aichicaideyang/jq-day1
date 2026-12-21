@@ -62,6 +62,16 @@ python3 tools/analyze_snapshot_triggers.py \
 
 这个脚本把 `ExecType=F` 分类为 `TradeF`，把 `ExecType=4` 分类为 `TradeCancel`，输出 Order、TradeF、TradeCancel 及组合来源的 Snapshot 行数。明细会保留匹配事件的行号、序号、委托号和交易所时间。
 
+要直接按 Snapshot 的 `asn` 判断它引用的是哪类输入消息，可以运行：
+
+```sh
+python3 tools/analyze_snapshot_asn.py \
+    "$orders" "$trades" "$reference" \
+    --details build/snapshot_asn.csv
+```
+
+脚本用 Snapshot 的 `asn` 和两份输入的 `ApplSeqNum` 匹配，分别统计普通 Order、成交 `TradeF`、撤单 `TradeCancel`、未知和重复匹配。明细会同时列出 Snapshot 的 `caa/sno/tst` 以及命中的输入文件行号、`sequenceNo`、`clockAtArrival` 和 `TransactTime`。如果 Snapshot 的 `asn` 命中 `TradeF`，说明该行的触发元数据确实引用了成交消息，需要再结合 `caa`、交易时段和前后消息检查是否存在同一 `ApplSeqNum` 重复或快照边界规则变化。
+
 要检查合并后的事件流中，市价委托后面的第一条记录是否为其 Trade，可以运行：
 
 ```sh
