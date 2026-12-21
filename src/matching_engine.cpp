@@ -40,6 +40,16 @@ bool references_order(const Order& order, const Trade& trade) {
     return trade.secid == order.secid && id == order.ApplSeqNum;
 }
 
+bool thaw_precedes(const Order& candidate, const Order& current) {
+    if (candidate.Side != current.Side)
+        return candidate.sequenceNo < current.sequenceNo;
+    if (candidate.Price != current.Price) {
+        if (candidate.Side == Side::Buy) return candidate.Price > current.Price;
+        return candidate.Price < current.Price;
+    }
+    return candidate.sequenceNo < current.sequenceNo;
+}
+
 // Validate the complete batch against the original queues before changing the book.
 void validate_market_fills(const Order& order, const std::vector<Trade>& fills, const auto& opposite) {
     auto next = fills.begin();
@@ -226,21 +236,26 @@ void MatchingEngine::release_frozen() {
     if (!price_cage_enabled_ || frozen_orders_.empty()) return;
 
     for (;;) {
-        bool released = false;
+        auto selected = frozen_orders_.end();
         for (auto it = frozen_orders_.begin(); it != frozen_orders_.end(); ++it) {
             if (outside_price_cage(it->second)) continue;
 
-            Order order = it->second;
-            frozen_index_.erase(order.ApplSeqNum);
-            frozen_orders_.erase(it);
-            if (order.Side == Side::Buy)
-                match(order, book_.bids, book_.asks);
-            else
-                match(order, book_.asks, book_.bids);
-            released = true;
-            break;
+            if (selected == frozen_orders_.end()) {
+                selected = it;
+                continue;
+            }
+
+            if (thaw_precedes(it->second, selected->second)) selected = it;
         }
-        if (!released) return;
+        if (selected == frozen_orders_.end()) return;
+
+        Order order = selected->second;
+        frozen_index_.erase(order.ApplSeqNum);
+        frozen_orders_.erase(selected);
+        if (order.Side == Side::Buy)
+            match(order, book_.bids, book_.asks);
+        else
+            match(order, book_.asks, book_.bids);
     }
 }
 
