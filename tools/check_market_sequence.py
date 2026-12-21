@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Check whether market Orders are immediately followed by Trade rows."""
+"""Check the record immediately following each market Order in the merged feed."""
 
 import argparse
 import csv
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 
 
-def read_csv(path, required):
+def read_csv(path, source_name, required):
     rows = []
-    by_sequence = defaultdict(list)
     with open(path, encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(source)
         if reader.fieldnames is None or not set(required).issubset(reader.fieldnames):
@@ -19,10 +18,8 @@ def read_csv(path, required):
             value = row.get("sequenceNo")
             if value is None or not value.isascii() or not value.isdigit():
                 raise ValueError(f"{path}:{line}: invalid sequenceNo {value!r}")
-            sequence = int(value)
-            rows.append((line, sequence, row))
-            by_sequence[sequence].append((line, row))
-    return rows, by_sequence
+            rows.append((int(value), source_name, line, row))
+    return rows
 
 
 def references_order(order, trade):
@@ -40,7 +37,10 @@ def references_order(order, trade):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Check whether every market Order has a Trade at sequenceNo + 1."
+        description=(
+            "Check whether the first merged-feed record after every market Order "
+            "is its Trade row."
+        )
     )
     parser.add_argument("orders", metavar="ORDER.csv")
     parser.add_argument("trades", metavar="TRADE.csv")
@@ -52,13 +52,14 @@ def main():
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="return 1 when a market Order is missing an adjacent or associated Trade",
+        help="return 1 when the next merged record is not an associated Trade",
     )
     args = parser.parse_args()
 
     try:
-        order_rows, _ = read_csv(
+        order_events = read_csv(
             args.orders,
+            "order",
             {
                 "sequenceNo",
                 "ApplSeqNum",
@@ -68,8 +69,9 @@ def main():
                 "SecurityID",
             },
         )
-        _, trades_by_sequence = read_csv(
+        trade_events = read_csv(
             args.trades,
+            "trade",
             {
                 "sequenceNo",
                 "ApplSeqNum",
@@ -80,35 +82,53 @@ def main():
                 "SecurityID",
             },
         )
+        events = sorted(order_events + trade_events, key=lambda event: event[0])
+        duplicate_sequences = [
+            events[index][0]
+            for index in range(1, len(events))
+            if events[index - 1][0] == events[index][0]
+        ]
+        if duplicate_sequences:
+            raise ValueError(
+                "duplicate sequenceNo in merged input: "
+                + ", ".join(str(value) for value in sorted(set(duplicate_sequences)))
+            )
 
-        market_orders = [
-            (line, sequence, row) for line, sequence, row in order_rows
-            if row.get("OrderType") == "1"
+        market_positions = [
+            index
+            for index, (_, source, _, row) in enumerate(events)
+            if source == "order" and row.get("OrderType") == "1"
         ]
         kind_counts = Counter()
         details = []
-        missing = 0
+        next_order = 0
         wrong_reference = 0
-        multiple = 0
+        end_of_input = 0
 
-        for order_line, order_sequence, order in market_orders:
-            expected_sequence = order_sequence + 1
-            candidates = trades_by_sequence.get(expected_sequence, [])
-            if not candidates:
-                missing += 1
-                kind = "missing"
-                trade_line = ""
-                trade = {}
+        for position in market_positions:
+            order_sequence, _, order_line, order = events[position]
+            if position + 1 == len(events):
+                next_sequence = ""
+                next_source = "eof"
+                next_line = ""
+                next_trade = {}
                 reference_match = False
+                result = "eof"
+                end_of_input += 1
             else:
-                if len(candidates) > 1:
-                    multiple += 1
-                trade_line, trade = candidates[0]
-                kind = trade.get("ExecType", "") or "unknown"
-                kind_counts[kind] += 1
-                reference_match = any(references_order(order, candidate) for _, candidate in candidates)
-                if not reference_match:
-                    wrong_reference += 1
+                next_sequence, next_source, next_line, next_row = events[position + 1]
+                next_trade = next_row if next_source == "trade" else {}
+                if next_source == "trade":
+                    kind = next_row.get("ExecType", "") or "unknown"
+                    kind_counts[kind] += 1
+                    reference_match = references_order(order, next_row)
+                    if not reference_match:
+                        wrong_reference += 1
+                    result = kind if reference_match else "wrong_reference"
+                else:
+                    reference_match = False
+                    result = "next_order"
+                    next_order += 1
 
             if args.details:
                 details.append(
@@ -119,32 +139,32 @@ def main():
                         "Side": order.get("Side", ""),
                         "order_ChannelNo": order.get("ChannelNo", ""),
                         "order_SecurityID": order.get("SecurityID", ""),
-                        "expected_trade_sequenceNo": expected_sequence,
-                        "trade_found": bool(candidates),
-                        "trade_line": trade_line,
-                        "ExecType": trade.get("ExecType", ""),
-                        "BidApplSeqNum": trade.get("BidApplSeqNum", ""),
-                        "OfferApplSeqNum": trade.get("OfferApplSeqNum", ""),
-                        "trade_ChannelNo": trade.get("ChannelNo", ""),
-                        "trade_SecurityID": trade.get("SecurityID", ""),
+                        "next_sequenceNo": next_sequence,
+                        "next_source": next_source,
+                        "next_trade_line": next_line if next_source == "trade" else "",
+                        "ExecType": next_trade.get("ExecType", ""),
+                        "BidApplSeqNum": next_trade.get("BidApplSeqNum", ""),
+                        "OfferApplSeqNum": next_trade.get("OfferApplSeqNum", ""),
+                        "trade_ChannelNo": next_trade.get("ChannelNo", ""),
+                        "trade_SecurityID": next_trade.get("SecurityID", ""),
                         "reference_match": reference_match,
-                        "result": kind if candidates else "missing",
+                        "result": result,
                     }
                 )
 
-        total = len(market_orders)
-        adjacent = total - missing
+        total = len(market_positions)
+        next_trade_rows = total - next_order - end_of_input
         print(f"market_orders={total}")
-        print(f"adjacent_trade_rows={adjacent}")
-        print(f"adjacent_trade_F={kind_counts['F']}")
-        print(f"adjacent_trade_cancel={kind_counts['4']}")
-        print(f"missing_adjacent_trade={missing}")
-        print(f"adjacent_trade_wrong_reference={wrong_reference}")
-        print(f"multiple_trades_at_expected_sequence={multiple}")
-        print(f"all_market_orders_have_adjacent_trade={'yes' if missing == 0 else 'no'}")
+        print(f"next_trade_rows={next_trade_rows}")
+        print(f"next_trade_F={kind_counts['F']}")
+        print(f"next_trade_cancel={kind_counts['4']}")
+        print(f"next_event_is_order={next_order}")
+        print(f"end_of_input_after_market_order={end_of_input}")
+        print(f"next_trade_wrong_reference={wrong_reference}")
+        print(f"all_market_orders_have_next_trade={'yes' if next_trade_rows == total else 'no'}")
         print(
-            "all_adjacent_trades_reference_market_order="
-            f"{'yes' if adjacent and wrong_reference == 0 else 'no'}"
+            "all_next_trades_reference_market_order="
+            f"{'yes' if next_trade_rows and wrong_reference == 0 else 'no'}"
         )
 
         if args.details:
@@ -158,9 +178,9 @@ def main():
                         "Side",
                         "order_ChannelNo",
                         "order_SecurityID",
-                        "expected_trade_sequenceNo",
-                        "trade_found",
-                        "trade_line",
+                        "next_sequenceNo",
+                        "next_source",
+                        "next_trade_line",
                         "ExecType",
                         "BidApplSeqNum",
                         "OfferApplSeqNum",
@@ -175,7 +195,7 @@ def main():
                 writer.writerows(details)
             print(f"details={args.details}")
 
-        if args.strict and (missing or wrong_reference):
+        if args.strict and (next_trade_rows != total or wrong_reference):
             return 1
     except (OSError, ValueError, csv.Error) as error:
         print(f"check_market_sequence: {error}", file=sys.stderr)

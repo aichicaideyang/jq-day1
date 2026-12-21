@@ -54,7 +54,7 @@ python3 tools/analyze_snapshot_triggers.py \
 
 这个脚本把 `ExecType=F` 分类为 `TradeF`，把 `ExecType=4` 分类为 `TradeCancel`，输出 Order、TradeF、TradeCancel 及组合来源的 Snapshot 行数。明细会保留匹配事件的行号、序号、委托号和交易所时间。
 
-要检查市价委托后是否紧接一条 Trade，可以运行：
+要检查合并后的事件流中，市价委托后面的第一条记录是否为其 Trade，可以运行：
 
 ```sh
 python3 tools/check_market_sequence.py \
@@ -62,7 +62,7 @@ python3 tools/check_market_sequence.py \
     --details build/market_sequence.csv
 ```
 
-脚本对每条 `OrderType=1` 检查 `sequenceNo + 1` 是否存在 Trade，并分别统计成交 `F`、撤单 `4`、缺失和关联委托号不一致的情况。`reference_match` 还会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum`，以及 `SecurityID` 和 `ChannelNo`。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要存在缺失或关联不一致就返回 1，输入文件格式错误仍返回 2。
+脚本把两份 CSV 按 `sequenceNo` 合并排序，然后检查每条 `OrderType=1` 后面的第一条记录是否来自 `trade.csv`。它分别统计成交 `F`、撤单 `4`、下一条仍为 Order、输入结束和关联委托号不一致的情况。`reference_match` 还会核对买单的 `BidApplSeqNum`、卖单的 `OfferApplSeqNum`，以及 `SecurityID` 和 `ChannelNo`。检查结果异常时默认仍返回 0，便于先查看完整统计。增加 `--strict` 后，只要下一条不是 Trade 或关联不一致就返回 1，输入文件格式错误仍返回 2。
 
 | 你做了什么 | 接下来执行什么 |
 | --- | --- |
