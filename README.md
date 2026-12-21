@@ -72,6 +72,16 @@ python3 tools/analyze_snapshot_asn.py \
 
 脚本用 Snapshot 的 `asn` 和两份输入的 `ApplSeqNum` 匹配，分别统计普通 Order、成交 `TradeF`、撤单 `TradeCancel`、未知和重复匹配。明细会同时列出 Snapshot 的 `caa/sno/tst` 以及命中的输入文件行号、`sequenceNo`、`clockAtArrival` 和 `TransactTime`。如果 Snapshot 的 `asn` 命中 `TradeF`，说明该行的触发元数据确实引用了成交消息，需要再结合 `caa`、交易时段和前后消息检查是否存在同一 `ApplSeqNum` 重复或快照边界规则变化。
 
+要检查连续竞价期间的撤单是否能在 Snapshot 中找到，可以运行：
+
+```sh
+python3 tools/check_continuous_cancel_snapshots.py \
+    "$trades" "$reference" \
+    --details build/continuous_cancel_snapshots.csv
+```
+
+脚本只统计 `TransactTime` 位于 `[09:30,11:30)` 或 `[13:00,14:57)` 的 `ExecType=4`。它分别按撤单的 `ApplSeqNum`、`sequenceNo`、`clockAtArrival` 与 Snapshot 的 `asn`、`sno`、`caa` 做严格匹配，并列出没有 `asn` 匹配的撤单。明细还会给出撤单前后按 `sno` 排序的 Snapshot，便于检查“撤单消息晚到，但 Snapshot 沿用前一笔成交元数据”的情况。严格 `asn` 检查可加 `--strict-asn`，发现缺失时返回 1。
+
 要检查合并后的事件流中，市价委托后面的第一条记录是否为其 Trade，可以运行：
 
 ```sh
