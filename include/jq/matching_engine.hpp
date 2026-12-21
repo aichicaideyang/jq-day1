@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <optional>
 #include <unordered_map>
 #include <utility>
@@ -55,6 +56,7 @@ public:
 
     explicit MatchingEngine(MarketMode mode = MarketMode::Reported) : market_mode_(mode) {}
 
+    void enable_price_cage(Price tick_size = 100);
     void set_fill_sink(FillSink sink) { fill_sink_ = std::move(sink); }
     void set_snapshot_sink(SnapshotSink sink) { snapshot_sink_ = std::move(sink); }
     void set_snapshot_secid(SecurityId secid) { snapshot_secid_ = secid; }
@@ -78,12 +80,17 @@ private:
     };
 
     MarketMode market_mode_;
+    bool price_cage_enabled_ = false;
+    Price price_tick_size_ = 100;
     OrderBook book_;
     TradeStats stats_;
     std::deque<Fill> pending_fills_;
     std::optional<PendingMarket> pending_market_;
     // Automatically cancelled orders may receive a full-size cancellation in the feed.
     std::unordered_map<OrderId, Qty> cancelled_bids_, cancelled_asks_;
+    using FrozenOrders = std::map<Seq, Order>;
+    FrozenOrders frozen_orders_;
+    std::unordered_map<OrderId, FrozenOrders::iterator> frozen_index_;
     FillSink fill_sink_;
     SnapshotSink snapshot_sink_;
     std::optional<SecurityId> snapshot_secid_;
@@ -97,6 +104,10 @@ private:
     void apply_market(const PendingMarket& market, bool cancelled, bool emit_order_snapshot,
                       auto& own, auto& opposite);
     void process_cancel(const Trade& trade);
+    bool outside_price_cage(const Order& order) const;
+    void freeze(const Order& order);
+    bool cancel_frozen(const Trade& trade);
+    void release_frozen();
     void expect_full_cancel(const Order& order);
     void confirm_fill(const Trade& trade);
 };

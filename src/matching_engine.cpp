@@ -70,6 +70,12 @@ void validate_market_fills(const Order& order, const std::vector<Trade>& fills, 
 
 } // namespace
 
+void MatchingEngine::enable_price_cage(Price tick_size) {
+    if (tick_size <= 0) throw std::invalid_argument("price tick size must be positive");
+    price_cage_enabled_ = true;
+    price_tick_size_ = tick_size;
+}
+
 void TradeStats::update(Price price, Qty qty) {
     constexpr auto max_amount = std::numeric_limits<std::int64_t>::max();
     if (price > (max_amount - cto) / qty)
@@ -159,10 +165,80 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
     return true;
 }
 
+bool MatchingEngine::outside_price_cage(const Order& order) const {
+    if (!price_cage_enabled_ || order.OrderType != OrderType::Limit ||
+        !is_continuous(order.TransactTime) || stats_.lpr <= 0) {
+        return false;
+    }
+
+    const auto round_ratio_to_tick = [this](Price base, Price numerator) {
+        const Price denominator = 100 * price_tick_size_;
+        const Price scaled = base * numerator;
+        const Price quotient = scaled / denominator;
+        const Price remainder = scaled % denominator;
+        const Price rounded = quotient + (remainder * 2 >= denominator ? 1 : 0);
+        return rounded * price_tick_size_;
+    };
+    const Price upper_by_percent = round_ratio_to_tick(stats_.lpr, 102);
+    const Price lower_by_percent = round_ratio_to_tick(stats_.lpr, 98);
+    const Price upper = std::max(upper_by_percent, stats_.lpr + price_tick_size_);
+    const Price lower = std::max<Price>(0, std::min(lower_by_percent, stats_.lpr - price_tick_size_));
+    return order.Side == Side::Buy ? order.Price > upper : order.Price < lower;
+}
+
+void MatchingEngine::freeze(const Order& order) {
+    const auto [entry, inserted] = frozen_orders_.emplace(order.sequenceNo, order);
+    if (!inserted) throw std::runtime_error("duplicate frozen sequenceNo " +
+                                           std::to_string(order.sequenceNo));
+    if (!frozen_index_.emplace(order.ApplSeqNum, entry).second) {
+        frozen_orders_.erase(entry);
+        throw std::runtime_error("duplicate frozen order " + std::to_string(order.ApplSeqNum));
+    }
+}
+
+bool MatchingEngine::cancel_frozen(const Trade& trade) {
+    const OrderId id = trade.BidApplSeqNum ? trade.BidApplSeqNum : trade.OfferApplSeqNum;
+    const auto index = frozen_index_.find(id);
+    if (index == frozen_index_.end()) return false;
+    const auto frozen = index->second;
+    if (trade.TradeQty != frozen->second.OrderQty)
+        throw std::runtime_error("frozen order cancellation quantity mismatch for order " +
+                                 std::to_string(id) + ", expected " +
+                                 std::to_string(frozen->second.OrderQty) + ", actual " +
+                                 std::to_string(trade.TradeQty));
+    frozen_index_.erase(index);
+    frozen_orders_.erase(frozen);
+    return true;
+}
+
+void MatchingEngine::release_frozen() {
+    if (!price_cage_enabled_ || frozen_orders_.empty() || stats_.lpr <= 0) return;
+
+    for (;;) {
+        bool released = false;
+        for (auto it = frozen_orders_.begin(); it != frozen_orders_.end(); ++it) {
+            if (outside_price_cage(it->second)) continue;
+
+            Order order = it->second;
+            frozen_index_.erase(order.ApplSeqNum);
+            frozen_orders_.erase(it);
+            if (order.Side == Side::Buy)
+                match(order, book_.bids, book_.asks);
+            else
+                match(order, book_.asks, book_.bids);
+            emit_snapshot(order);
+            released = true;
+            break;
+        }
+        if (!released) return;
+    }
+}
+
 bool MatchingEngine::process(Order order, const Trade* next_trade) {
     // A new Order carries the next visible book state. Apply an unfinished
     // market order before it, but let this Order's Snapshot represent both.
     finalize_market(false, false);
+    release_frozen();
     if (market_mode_ != MarketMode::Reported && next_trade && order.OrderType == OrderType::Market &&
         is_continuous(order.TransactTime) && is_continuous(next_trade->TransactTime) &&
         next_trade->ExecType == ExecutionType::Cancel && references_order(order, *next_trade) &&
@@ -170,9 +246,14 @@ bool MatchingEngine::process(Order order, const Trade* next_trade) {
         expect_full_cancel(order);
         return false;
     }
+    if (price_cage_enabled_ && outside_price_cage(order)) {
+        freeze(order);
+        return false;
+    }
     const bool accepted = order.Side == Side::Buy ? submit(order, book_.bids, book_.asks)
                                                   : submit(order, book_.asks, book_.bids);
     if (accepted && is_continuous(order.TransactTime)) emit_snapshot(order);
+    release_frozen();
     return accepted;
 }
 
@@ -186,6 +267,7 @@ void MatchingEngine::process_market_report(const Trade& trade) {
                                      std::to_string(remaining) + ", actual " + std::to_string(trade.TradeQty));
         finalize_market(true, false);
         emit_snapshot(trade);
+        release_frozen();
         return;
     }
     if (trade.TradeQty > remaining)
@@ -193,7 +275,10 @@ void MatchingEngine::process_market_report(const Trade& trade) {
                                  std::to_string(market.order.ApplSeqNum));
     market.fills.push_back(trade);
     market.filled_qty += trade.TradeQty;
-    if (market.filled_qty == market.order.OrderQty) finalize_market();
+    if (market.filled_qty == market.order.OrderQty) {
+        finalize_market();
+        release_frozen();
+    }
 }
 
 void MatchingEngine::apply_market(const PendingMarket& market, bool cancelled,
@@ -257,6 +342,10 @@ void MatchingEngine::confirm_fill(const Trade& trade) {
 void MatchingEngine::process_cancel(const Trade& trade) {
     const bool buy = trade.BidApplSeqNum != 0;
     const auto id = buy ? trade.BidApplSeqNum : trade.OfferApplSeqNum;
+    if (cancel_frozen(trade)) {
+        if (is_continuous(trade.TransactTime)) emit_snapshot(trade);
+        return;
+    }
     auto& cancelled = buy ? cancelled_bids_ : cancelled_asks_;
     if (const auto it = cancelled.find(id); it != cancelled.end()) {
         if (it->second != trade.TradeQty)
@@ -305,6 +394,7 @@ void MatchingEngine::process(const Trade& trade) {
 
 void MatchingEngine::finish() {
     finalize_market();
+    release_frozen();
     if (!pending_fills_.empty())
         throw std::runtime_error("end of input with " + std::to_string(pending_fills_.size()) +
                                  " unconfirmed fill(s), next expected " +

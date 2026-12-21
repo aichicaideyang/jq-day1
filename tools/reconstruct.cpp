@@ -18,7 +18,8 @@ namespace fs = std::filesystem;
 
 int usage() {
     std::cerr << "usage: reconstruct ORDER.csv TRADE.csv SNAPSHOT.csv "
-                 "[--market-sweep|--market-opposite-best] [--trace-internal-trades PATH]\n";
+                 "[--market-sweep|--market-opposite-best] [--cyb-freezing] "
+                 "[--trace-internal-trades PATH]\n";
     return 2;
 }
 
@@ -60,7 +61,7 @@ void write_fill_trace(std::ostream& out, const jq::Fill& fill, const jq::TradeSt
 }
 
 int replay(const char* orders, const char* trades, const char* output,
-           const char* fill_trace, jq::MarketMode mode) {
+           const char* fill_trace, jq::MarketMode mode, bool cyb_freezing) {
     jq::EventReader reader(orders, trades);
     if (same_file(output, orders) || same_file(output, trades))
         throw std::invalid_argument("snapshot path must differ from the input files");
@@ -87,6 +88,7 @@ int replay(const char* orders, const char* trades, const char* output,
     }
 
     jq::MatchingEngine engine(mode);
+    if (cyb_freezing) engine.enable_price_cage();
     if (const auto secid = reader.first_trade_secid())
         engine.set_snapshot_secid(*secid);
     if (fill_trace) {
@@ -154,6 +156,7 @@ int main(int argc, char** argv) {
 
     jq::MarketMode mode = jq::MarketMode::Reported;
     bool mode_set = false;
+    bool cyb_freezing = false;
     const char* fill_trace = nullptr;
     for (int i = 4; i < argc; ++i) {
         const std::string_view argument = argv[i];
@@ -164,13 +167,15 @@ int main(int argc, char** argv) {
                    !std::string_view(argv[i + 1]).empty() &&
                    !std::string_view(argv[i + 1]).starts_with("--")) {
             fill_trace = argv[++i];
+        } else if (argument == "--cyb-freezing" && !cyb_freezing) {
+            cyb_freezing = true;
         } else {
             return usage();
         }
     }
     try {
         std::ios::sync_with_stdio(false);
-        return replay(argv[1], argv[2], argv[3], fill_trace, mode);
+        return replay(argv[1], argv[2], argv[3], fill_trace, mode, cyb_freezing);
     } catch (const std::exception& error) {
         std::cerr << "reconstruct: " << error.what() << '\n';
         return 1;
