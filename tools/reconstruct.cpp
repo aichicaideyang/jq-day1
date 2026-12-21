@@ -122,7 +122,17 @@ int replay(const char* orders, const char* trades, const char* output,
     try {
         const auto flush_deferred_trades = [&]() {
             if (deferred_trades.empty()) return;
-            if (deferred_cancel_sequences.empty())
+            const auto has_release_snapshot = [&]() {
+                for (const auto& snapshot : held_snapshots) {
+                    if (snapshot.nts > deferred_initial_trades &&
+                        std::ranges::find(deferred_cancel_sequences, snapshot.sno) !=
+                            deferred_cancel_sequences.end()) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            if (deferred_cancel_sequences.empty() || !has_release_snapshot())
                 throw std::runtime_error(deferred_error);
 
             for (const auto& trade : deferred_trades) {
