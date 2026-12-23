@@ -84,6 +84,16 @@ python3 tools/check_continuous_cancel_snapshots.py \
 
 脚本只统计 `TransactTime` 位于 `[09:30,11:30)` 或 `[13:00,14:57)` 的 `ExecType=4`。它分别按撤单的 `ApplSeqNum`、`sequenceNo`、`clockAtArrival` 与 Snapshot 的 `asn`、`sno`、`caa` 做严格匹配，并列出没有 `asn` 匹配的撤单。明细还会给出撤单前后按 `sno` 排序的 Snapshot，便于检查“撤单消息晚到，但 Snapshot 沿用前一笔成交元数据”的情况。严格 `asn` 检查可加 `--strict-asn`，发现缺失时返回 1。
 
+要统计创业板价格笼子回放中的冻结订单峰值，并检查一次解冻是否同时包含买卖两侧，可以运行：
+
+```sh
+python3 tools/analyze_frozen_orders.py \
+    "$orders" "$trades" \
+    --details build/frozen_order_thaws.csv
+```
+
+脚本按 `sequenceNo` 回放两份 CSV，使用默认价格最小变动单位 `100`（0.01 元），输出冻结订单的最高数量、峰值事件、解冻批次数，以及按触发事件汇总的买卖两侧混合解冻次数。明细文件记录每个解冻批次的触发事件、解冻订单号、价格、原始序号和解冻后的冻结数量。脚本会保存全部冻结订单，五档深度不作为冻结区的数量上限。
+
 要检查合并后的事件流中，市价委托后面的第一条记录是否为其 Trade，可以运行：
 
 ```sh
