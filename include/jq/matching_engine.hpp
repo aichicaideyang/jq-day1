@@ -28,7 +28,10 @@ struct TradeStats {
     Price opx = 0;
 
     void update(Price price, Qty qty);
-    void update(const Trade& trade) { update(trade.TradePrice, trade.TradeQty); }
+    void update_amount(Price price, Qty qty, std::int64_t amount);
+    void update(const Trade& trade) {
+        update_amount(trade.TradePrice, trade.TradeQty, trade.TradeMoney);
+    }
 };
 
 struct Fill {

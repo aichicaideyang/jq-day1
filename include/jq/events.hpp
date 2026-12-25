@@ -41,6 +41,7 @@ struct Trade {
     OrderId OfferApplSeqNum{};
     Price TradePrice{};
     Qty TradeQty{};
+    std::int64_t TradeMoney{};
 };
 
 using Event = std::variant<Order, Trade>;

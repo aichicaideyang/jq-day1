@@ -157,6 +157,7 @@ void Reader::read_header() {
         c.OfferApplSeqNum = required("OfferApplSeqNum");
         c.TradePrice = required("TradePrice");
         c.TradeQty = required("TradeQty");
+        c.TradeMoney = required("TradeMoney");
     }
 }
 
@@ -195,6 +196,8 @@ Event Reader::parse() const {
     trade.OfferApplSeqNum = parse_integer<OrderId>(field(c.OfferApplSeqNum), c.OfferApplSeqNum.name);
     trade.TradePrice = parse_price(field(c.TradePrice), c.TradePrice.name);
     trade.TradeQty = parse_quantity(field(c.TradeQty), c.TradeQty.name);
+    trade.TradeMoney = parse_integer<std::int64_t>(field(c.TradeMoney), c.TradeMoney.name);
+    if (trade.TradeMoney < 0) invalid(c.TradeMoney.name, "expected a nonnegative amount");
     if (field(c.ExecType) == "F") {
         trade.ExecType = ExecutionType::Trade;
         if (!trade.BidApplSeqNum) invalid(c.BidApplSeqNum.name, "a trade requires a buy order");

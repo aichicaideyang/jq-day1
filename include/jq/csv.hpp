@@ -39,7 +39,7 @@ private:
     struct Columns {
         Column sequenceNo, clockAtArrival, ChannelNo, TransactTime, secid, ApplSeqNum;
         Column Side, OrderType, Price, OrderQty;
-        Column ExecType, BidApplSeqNum, OfferApplSeqNum, TradePrice, TradeQty;
+        Column ExecType, BidApplSeqNum, OfferApplSeqNum, TradePrice, TradeQty, TradeMoney;
     } columns_;
 
     bool read_line();

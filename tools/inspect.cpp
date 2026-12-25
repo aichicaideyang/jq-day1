@@ -28,13 +28,11 @@ void apply(const jq::Trade& trade, Totals& totals) {
         ++totals.cancels;
         return;
     }
-    // Each trade adds at least as many fixed-point amount units as shares.
-    // The check on turnover therefore also bounds the volume sum.
-    if (trade.TradePrice > (max_total - totals.turnover_e4) / trade.TradeQty)
+    if (trade.TradeMoney > max_total - totals.turnover_e4)
         throw std::overflow_error("turnover overflow");
     ++totals.trades;
     totals.volume += trade.TradeQty;
-    totals.turnover_e4 += trade.TradePrice * trade.TradeQty;
+    totals.turnover_e4 += trade.TradeMoney;
 }
 
 // Preserve the two clocks and both sequence numbers for snapshot comparisons.

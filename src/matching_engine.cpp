@@ -88,13 +88,20 @@ void MatchingEngine::enable_price_cage(Price tick_size) {
 
 void TradeStats::update(Price price, Qty qty) {
     constexpr auto max_amount = std::numeric_limits<std::int64_t>::max();
-    if (price > (max_amount - cto) / qty)
+    if (price > max_amount / qty)
+        throw std::overflow_error("turnover overflow");
+    update_amount(price, qty, price * qty);
+}
+
+void TradeStats::update_amount(Price price, Qty qty, std::int64_t amount) {
+    constexpr auto max_amount = std::numeric_limits<std::int64_t>::max();
+    if (qty <= 0 || amount < 0 || amount > max_amount - cto)
         throw std::overflow_error("turnover overflow");
 
     if (nts == 0) opx = price;
     ++nts;
     cvl += qty;
-    cto += price * qty;
+    cto += amount;
     lpr = price;
 }
 
