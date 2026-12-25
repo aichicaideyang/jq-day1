@@ -126,7 +126,9 @@ void Reader::read_header() {
     if (line_.starts_with("\xef\xbb\xbf")) line_.erase(0, 3);
     split_line();
     width_ = fields_.size();
+    fields_.reserve(width_);
     std::unordered_map<std::string_view, std::size_t> headings;
+    headings.reserve(width_);
     for (std::size_t i = 0; i < width_; ++i) {
         const auto name = fields_[i];
         if (name.empty()) invalid("header", "empty column name");
