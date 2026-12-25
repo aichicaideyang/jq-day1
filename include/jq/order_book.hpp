@@ -2,6 +2,7 @@
 
 #include "jq/events.hpp"
 
+#include <cstddef>
 #include <functional>
 #include <list>
 #include <map>
@@ -21,7 +22,11 @@ class BookSide {
 public:
     using Levels = std::map<Price, PriceLevel, Compare>;
 
-    BookSide() = default;
+    BookSide() {
+        // Keep the first batch of resting-order inserts from repeatedly
+        // growing the order-ID index. The map may still grow if needed.
+        index_.reserve(initial_index_capacity);
+    }
     // The index holds iterators into this side's own price levels and queues.
     BookSide(const BookSide&) = delete;
     BookSide& operator=(const BookSide&) = delete;
@@ -66,6 +71,8 @@ public:
     }
 
 private:
+    static constexpr std::size_t initial_index_capacity = 4096;
+
     struct Handle {
         typename Levels::iterator level;
         std::list<Order>::iterator order;
