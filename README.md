@@ -94,6 +94,18 @@ python3 tools/analyze_frozen_orders.py \
 
 脚本按 `sequenceNo` 回放两份 CSV，使用默认价格最小变动单位 `100`（0.01 元），输出冻结订单的最高数量、峰值事件、解冻批次数，以及按触发事件汇总的买卖两侧混合解冻次数。明细文件记录每个解冻批次的触发事件、解冻订单号、价格、原始序号和解冻后的冻结数量。脚本会保存全部冻结订单，五档深度不作为冻结区的数量上限。
 
+要估计 `BookSide::index_` 的活跃订单数量，可以对多个标的同时运行：
+
+```sh
+python3 tools/analyze_active_orders.py \
+    --dataset 000001 data/000001/order.csv data/000001/trade.csv \
+    --dataset 000002 data/000002/order.csv data/000002/trade.csv \
+    --dataset 300001 data/300001/order.csv data/300001/trade.csv \
+    --write-config build/active_order_capacity.json
+```
+
+脚本按 `sequenceNo` 流式归并输入，模拟连续竞价订单进入盘口、成交和撤单，输出每个标的的 `book_active_peak`、事件平均活跃数量和峰值序号。`book_active` 对应 `BookSide::index_` 中仍有剩余数量的订单号。`open_active` 额外包含等待市价单回报的订单，用于诊断。`recommended_initial_reserve` 按最大峰值增加 25% 后向上取二的幂次。脚本不实现创业板价格笼子和同一 `TransactTime` 的延迟恢复，因此创业板的 `book_active_peak` 按冻结订单仍在盘口中计数，适合作为偏保守的容量上界。JSON 文件保留每个标的的明细和整体建议值。
+
 要检查合并后的事件流中，市价委托后面的第一条记录是否为其 Trade，可以运行：
 
 ```sh
