@@ -11,6 +11,7 @@
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
+cmake --build build --target test_reconstruct
 orders=data/order.csv
 trades=data/trade.csv
 reference=data/snapshot.csv
@@ -21,6 +22,8 @@ output=build/snapshot.csv
     python3 tools/compare_snapshot.py "$reference" "$output" &&
     cmp "$reference" "$output"
 ```
+
+`test_reconstruct` 会先构建 `reconstruct`，再运行 `tests/test_reconstruct.sh` 的最小回放测试。也可以使用 `ctest --test-dir build -R reconstruct_script --output-on-failure` 单独运行这个测试。普通的 `cmake --build build --parallel` 只构建目标，不会自动执行测试。
 
 本分支的创业板价格笼子模式使用 `--cyb-freezing` 开启：
 
