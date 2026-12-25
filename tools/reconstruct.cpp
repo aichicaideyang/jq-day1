@@ -90,15 +90,13 @@ int replay(const char* orders, const char* trades, const char* output,
 
     jq::MatchingEngine engine(mode);
     if (cyb_freezing) engine.enable_price_cage();
-    if (const auto secid = reader.first_trade_secid())
-        engine.set_snapshot_secid(*secid);
     if (fill_trace) {
         engine.set_fill_sink([&fills](const jq::Fill& fill, const jq::TradeStats& stats) {
             write_fill_trace(fills, fill, stats);
         });
     }
     std::uint64_t events = 0, snapshots = 0;
-    std::optional<jq::SecurityId> security = reader.first_trade_secid();
+    std::optional<jq::SecurityId> security;
     std::optional<std::uint64_t> active_transact_time;
     std::vector<jq::Trade> deferred_trades;
     std::optional<jq::Trade> deferred_anchor;

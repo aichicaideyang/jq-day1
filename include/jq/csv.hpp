@@ -55,7 +55,6 @@ public:
     EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades);
     const Event* peek() const;
     std::optional<Event> next();
-    std::optional<SecurityId> first_trade_secid() const { return first_trade_secid_; }
 
 private:
     Reader orders_;
@@ -63,7 +62,6 @@ private:
     std::optional<Event> next_order_;
     std::optional<Event> next_trade_;
     std::optional<Event> next_event_;
-    std::optional<SecurityId> first_trade_secid_;
     std::optional<Seq> last_order_sequence_;
     std::optional<Seq> last_trade_sequence_;
     std::optional<Seq> last_sequence_;

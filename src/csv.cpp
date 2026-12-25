@@ -259,8 +259,6 @@ std::optional<Event> EventReader::read_trade() {
             trades_.location() + "sequenceNo must be strictly increasing");
     }
     last_trade_sequence_ = sequence;
-    if (!first_trade_secid_)
-        first_trade_secid_ = std::get<Trade>(*event).secid;
     return event;
 }
 

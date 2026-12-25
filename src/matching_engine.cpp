@@ -106,8 +106,7 @@ void TradeStats::update_amount(Price price, Qty qty, std::int64_t amount) {
 }
 
 void MatchingEngine::emit_snapshot(const auto& message) const {
-    const auto secid = snapshot_secid_.value_or(message.secid);
-    if (snapshot_sink_) snapshot_sink_(make_snapshot(message, book_, stats_, secid));
+    if (snapshot_sink_) snapshot_sink_(make_snapshot(message, book_, stats_));
 }
 
 void MatchingEngine::record_fill(const Fill& fill) {
