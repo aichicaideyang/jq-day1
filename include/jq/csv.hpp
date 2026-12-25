@@ -48,7 +48,8 @@ private:
     Event parse() const;
 };
 
-// Single security. Replay order and trade messages by their shared sequenceNo.
+// Single security. Merge two sequenceNo-sorted inputs while retaining one
+// lookahead event from each file.
 class EventReader {
 public:
     EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades);
@@ -57,9 +58,19 @@ public:
     std::optional<SecurityId> first_trade_secid() const { return first_trade_secid_; }
 
 private:
-    std::vector<Event> events_;
-    std::size_t next_event_ = 0;
+    Reader orders_;
+    Reader trades_;
+    std::optional<Event> next_order_;
+    std::optional<Event> next_trade_;
+    std::optional<Event> next_event_;
     std::optional<SecurityId> first_trade_secid_;
+    std::optional<Seq> last_order_sequence_;
+    std::optional<Seq> last_trade_sequence_;
+    std::optional<Seq> last_sequence_;
+
+    std::optional<Event> read_order();
+    std::optional<Event> read_trade();
+    void advance();
 };
 
 void write_yuan(std::ostream& output, std::int64_t amount_e4);

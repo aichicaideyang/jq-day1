@@ -1,6 +1,5 @@
 #include "jq/csv.hpp"
 
-#include <algorithm>
 #include <charconv>
 #include <stdexcept>
 #include <system_error>
@@ -224,32 +223,82 @@ std::optional<Event> Reader::next() {
     }
 }
 
-EventReader::EventReader(const std::filesystem::path& orders, const std::filesystem::path& trades) {
-    const auto read_events = [this](const std::filesystem::path& path, Input input) {
-        Reader reader(path, input);
-        while (auto event = reader.next()) {
-            if (input == Input::Trades && !first_trade_secid_)
-                first_trade_secid_ = std::get<Trade>(*event).secid;
-            events_.push_back(std::move(*event));
-        }
-    };
-    read_events(orders, Input::Orders);
-    read_events(trades, Input::Trades);
+EventReader::EventReader(const std::filesystem::path& orders,
+                         const std::filesystem::path& trades)
+    : orders_(orders, Input::Orders), trades_(trades, Input::Trades) {
+    next_order_ = read_order();
+    next_trade_ = read_trade();
+    advance();
+}
 
-    std::ranges::sort(events_, {}, sequence_of);
-    const auto duplicate = std::ranges::adjacent_find(events_, {}, sequence_of);
-    if (duplicate != events_.end())
-        throw std::invalid_argument("duplicate sequenceNo: " + std::to_string(sequence_of(*duplicate)));
+std::optional<Event> EventReader::read_order() {
+    auto event = orders_.next();
+    if (!event) return std::nullopt;
+
+    const auto sequence = sequence_of(*event);
+    if (last_order_sequence_ && sequence <= *last_order_sequence_) {
+        throw std::invalid_argument(
+            orders_.location() + "sequenceNo must be strictly increasing");
+    }
+    last_order_sequence_ = sequence;
+    return event;
+}
+
+std::optional<Event> EventReader::read_trade() {
+    auto event = trades_.next();
+    if (!event) return std::nullopt;
+
+    const auto sequence = sequence_of(*event);
+    if (last_trade_sequence_ && sequence <= *last_trade_sequence_) {
+        throw std::invalid_argument(
+            trades_.location() + "sequenceNo must be strictly increasing");
+    }
+    last_trade_sequence_ = sequence;
+    if (!first_trade_secid_)
+        first_trade_secid_ = std::get<Trade>(*event).secid;
+    return event;
+}
+
+void EventReader::advance() {
+    if (next_event_) return;
+    if (!next_order_ && !next_trade_) return;
+
+    const bool take_order =
+        next_order_ && (!next_trade_ ||
+                        sequence_of(*next_order_) < sequence_of(*next_trade_));
+    if (next_order_ && next_trade_ &&
+        sequence_of(*next_order_) == sequence_of(*next_trade_)) {
+        throw std::invalid_argument(
+            "duplicate sequenceNo: " +
+            std::to_string(sequence_of(*next_order_)));
+    }
+
+    if (take_order) {
+        next_event_ = std::move(next_order_);
+        next_order_ = read_order();
+    } else {
+        next_event_ = std::move(next_trade_);
+        next_trade_ = read_trade();
+    }
+
+    const auto sequence = sequence_of(*next_event_);
+    if (last_sequence_ && sequence <= *last_sequence_) {
+        throw std::invalid_argument(
+            "duplicate sequenceNo: " + std::to_string(sequence));
+    }
+    last_sequence_ = sequence;
 }
 
 const Event* EventReader::peek() const {
-    if (next_event_ == events_.size()) return nullptr;
-    return &events_[next_event_];
+    return next_event_ ? &*next_event_ : nullptr;
 }
 
 std::optional<Event> EventReader::next() {
-    if (next_event_ == events_.size()) return std::nullopt;
-    return std::move(events_[next_event_++]);
+    if (!next_event_) return std::nullopt;
+    auto event = std::move(*next_event_);
+    next_event_.reset();
+    advance();
+    return event;
 }
 
 void write_yuan(std::ostream& output, std::int64_t amount_e4) {
