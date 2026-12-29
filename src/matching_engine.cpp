@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <iostream>
 #include <limits>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 
@@ -25,14 +26,15 @@ bool crosses(const Order& order, Price resting_price) {
     return order.Side == Side::Buy ? resting_price <= order.Price : resting_price >= order.Price;
 }
 
-bool can_fill_entire_order(const Order& order, const auto& opposite) {
+// Return the last price needed to fill the entire order within the supplied levels.
+Price full_fill_price(const Order& order, const auto& levels) {
     Qty remaining = order.OrderQty;
-    for (const auto& [price, level] : opposite.levels()) {
-        if (!crosses(order, price)) break;
-        if (level.total_qty >= remaining) return true;
+    for (const auto& [price, level] : levels) {
+        if (order.Price != 0 && !crosses(order, price)) break;
+        if (level.total_qty >= remaining) return price;
         remaining -= level.total_qty;
     }
-    return false;
+    return 0;
 }
 
 bool references_order(const Order& order, const Trade& trade) {
@@ -163,17 +165,17 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
     case OrderType::Market:
         if (market_mode_ == MarketMode::Reported) {
             const Price best = opposite.empty() ? 0 : opposite.best_price();
-            // A full fill at the best price leaves no ambiguous market remainder.
-            if (best > 0 && opposite.levels().begin()->second.total_qty >= order.OrderQty &&
-                (order.Price == 0 || crosses(order, best))) {
+            // Five-level IOC counts price levels at entry, before any reported fills.
+            const Price fill_price = full_fill_price(order, opposite.levels() | std::views::take(5));
+            if (best > 0 && fill_price == best) {
                 order.Price = best;
                 break;
             }
-            pending_market_ = PendingMarket{order, best};
+            pending_market_ = PendingMarket{order, best, fill_price};
             return false;
         }
         if (is_priced_market_order(order)) {
-            if (!can_fill_entire_order(order, opposite)) {
+            if (full_fill_price(order, opposite.levels()) == 0) {
                 expect_full_cancel(order);
                 return false;
             }
@@ -313,7 +315,7 @@ void MatchingEngine::process_market_report(const Trade& trade) {
                                  std::to_string(market.order.ApplSeqNum));
     market.fills.push_back(trade);
     market.filled_qty += trade.TradeQty;
-    if (market.filled_qty == market.order.OrderQty) {
+    if (market.filled_qty == market.order.OrderQty || market.can_match_remainder()) {
         const Order snapshot_order = market.order;
         finalize_market(false, false);
         release_frozen();
@@ -334,13 +336,16 @@ void MatchingEngine::apply_market(const PendingMarket& market, bool cancelled,
 
     const Qty remaining = order.OrderQty - market.filled_qty;
     if (!cancelled && remaining > 0) {
-        // FIFO validation ensures all trades were at the initial best if the last was.
-        if (market.fills.back().TradePrice == market.initial_best &&
-            (opposite.empty() || opposite.best_price() != market.initial_best)) {
-            Order passive = order;
-            passive.Price = market.initial_best;
-            passive.OrderQty = remaining;
-            own.add(passive);
+        Order remainder = order;
+        remainder.OrderQty = remaining;
+        if (market.can_match_remainder()) {
+            // Only the unreported suffix needs predictions and later confirmation.
+            remainder.Price = market.five_level_fill_price;
+            match(remainder, own, opposite);
+        } else if (market.fills.back().TradePrice == market.initial_best &&
+                   (opposite.empty() || opposite.best_price() != market.initial_best)) {
+            remainder.Price = market.initial_best;
+            own.add(remainder);
         } else {
             std::cerr << "Ambiguous market remainder without cancel: sequenceNo=" << order.sequenceNo
                       << " ApplSeqNum=" << order.ApplSeqNum << " filled=" << market.filled_qty

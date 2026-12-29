@@ -81,8 +81,14 @@ private:
     struct PendingMarket {
         Order order;
         Price initial_best;
+        Price five_level_fill_price;  // Last price needed at entry, or 0 if five levels cannot fill it.
         Qty filled_qty = 0;
         std::vector<Trade> fills{};
+
+        bool can_match_remainder() const {
+            // A trade beyond the initial best rules out an opposite-best order.
+            return five_level_fill_price != 0 && !fills.empty() && fills.back().TradePrice != initial_best;
+        }
     };
 
     MarketMode market_mode_;
