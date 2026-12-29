@@ -163,6 +163,12 @@ bool MatchingEngine::submit(Order& order, auto& own, auto& opposite) {
     case OrderType::Market:
         if (market_mode_ == MarketMode::Reported) {
             const Price best = opposite.empty() ? 0 : opposite.best_price();
+            // A full fill at the best price leaves no ambiguous market remainder.
+            if (best > 0 && opposite.levels().begin()->second.total_qty >= order.OrderQty &&
+                (order.Price == 0 || crosses(order, best))) {
+                order.Price = best;
+                break;
+            }
             pending_market_ = PendingMarket{order, best};
             return false;
         }

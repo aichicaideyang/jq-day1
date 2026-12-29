@@ -35,9 +35,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
 
+    add_executable(market_order_test tests/market_order_test.cpp)
+    target_link_libraries(market_order_test PRIVATE obr_core)
+    add_test(NAME reconstruct_market_order COMMAND market_order_test)
+
     add_custom_target(test_reconstruct
-        COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -R reconstruct_script
-        DEPENDS reconstruct
+        COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -R "^reconstruct_"
+        DEPENDS reconstruct market_order_test
         USES_TERMINAL
     )
 endif()
