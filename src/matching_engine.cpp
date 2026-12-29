@@ -315,11 +315,9 @@ void MatchingEngine::process_market_report(const Trade& trade) {
     market.filled_qty += trade.TradeQty;
     if (market.filled_qty == market.order.OrderQty) {
         const Order snapshot_order = market.order;
-        const auto deferred_cancels = market.deferred_cancels;
-        finalize_market(false, false, false);
+        finalize_market(false, false);
         release_frozen();
         emit_snapshot(snapshot_order);
-        for (const auto& cancel : deferred_cancels) process_cancel(cancel);
     }
 }
 
@@ -352,8 +350,7 @@ void MatchingEngine::apply_market(const PendingMarket& market, bool cancelled,
     if (emit_order_snapshot) emit_snapshot(order);
 }
 
-void MatchingEngine::finalize_market(bool cancelled, bool emit_order_snapshot,
-                                     bool process_deferred_cancels) {
+void MatchingEngine::finalize_market(bool cancelled, bool emit_order_snapshot) {
     if (!pending_market_) return;
     const auto& market = *pending_market_;
     // A market order without fills has no book effect or order snapshot.
@@ -362,9 +359,6 @@ void MatchingEngine::finalize_market(bool cancelled, bool emit_order_snapshot,
             apply_market(market, cancelled, emit_order_snapshot, book_.bids, book_.asks);
         else
             apply_market(market, cancelled, emit_order_snapshot, book_.asks, book_.bids);
-    }
-    if (process_deferred_cancels) {
-        for (const auto& cancel : market.deferred_cancels) process_cancel(cancel);
     }
     pending_market_.reset();
 }
@@ -426,8 +420,10 @@ void MatchingEngine::process(const Trade& trade) {
             process_market_report(trade);
             return;
         } else if (trade.ExecType == ExecutionType::Cancel) {
-            pending_market_->deferred_cancels.push_back(trade);
-            return;
+            // Like a new order, an unrelated cancel ends the aggressive phase.
+            // Settle and thaw first, then let the cancel carry the snapshot.
+            finalize_market(false, false);
+            release_frozen();
         }
     }
     if (trade.ExecType == ExecutionType::Cancel) {

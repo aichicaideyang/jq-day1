@@ -35,4 +35,24 @@ grep -q '^2,1,2,102,93000001,1,100,1000\.00,' "$tmp_dir/snapshot.csv"
 grep -q 'events=3 snapshots=2 trades=1 volume_shares=100 turnover_yuan=1000\.00' \
     "$tmp_dir/reconstruct.log"
 
+# The unrelated cancel ends market order 104 and thaws 103. Its fill arrived
+# first at the same TransactTime, so the resulting snapshot uses message 5.
+cat >"$tmp_dir/order.csv" <<'CSV'
+sequenceNo,clockAtArrival,ChannelNo,TransactTime,secid,ApplSeqNum,Side,OrderType,Price,OrderQty
+1,1001,1,93000000,300001,101,1,2,100000,100
+2,1002,1,93000000,300001,102,1,2,99000,200
+3,1003,1,93000000,300001,103,2,2,97100,50
+4,1004,1,93000000,300001,104,1,1,0,300
+CSV
+cat >"$tmp_dir/trade.csv" <<'CSV'
+sequenceNo,clockAtArrival,ChannelNo,TransactTime,secid,ApplSeqNum,ExecType,BidApplSeqNum,OfferApplSeqNum,TradePrice,TradeQty,TradeMoney
+5,1005,1,93000000,300001,105,F,102,103,99000,50,4950000
+6,1006,1,93000000,300001,106,4,101,0,0,100,0
+CSV
+
+"$reconstruct" "$tmp_dir/order.csv" "$tmp_dir/trade.csv" "$tmp_dir/snapshot.csv" \
+    --cyb-freezing >"$tmp_dir/reconstruct.log"
+[[ $(wc -l <"$tmp_dir/snapshot.csv") -eq 5 ]]
+grep -q '^1005,300001,5,105,93000000,1,50,495\.00,' "$tmp_dir/snapshot.csv"
+
 echo "test_reconstruct: passed"

@@ -68,6 +68,46 @@ void sell_exact_level_and_thaw() {
     check(snapshots.size() == 1 && engine.stats().nts == 2, "duplicate thaw or snapshot");
 }
 
+void unrelated_cancel_ends_market() {
+    MatchingEngine engine;
+    engine.enable_price_cage();
+    engine.process(order(1, Side::Sell, OrderType::Limit, 100000, 100));
+    engine.process(order(2, Side::Sell, OrderType::Limit, 101000, 200));
+    engine.process(order(3, Side::Buy, OrderType::Limit, 103000, 250));  // Frozen.
+    std::vector<Snapshot> snapshots;
+    engine.set_snapshot_sink([&](const Snapshot& s) { snapshots.push_back(s); });
+    engine.process(order(4, Side::Buy, OrderType::Market, 0, 300));
+    engine.process(report(5, 104, 101, 100000, 100));
+    check(snapshots.empty(), "still waiting at the initial best");
+
+    // Ending 104's aggressive phase rests 200 shares and lets 103 thaw.
+    // Only after 103 trades against 102 can its last 50 shares be cancelled.
+    const auto cancel = report(6, 103, 0, 0, 50);
+    engine.process(cancel);
+    check(snapshots.size() == 1 && snapshots[0].sno == cancel.sequenceNo &&
+          snapshots[0].asn == cancel.ApplSeqNum && snapshots[0].caa == cancel.clockAtArrival &&
+          snapshots[0].nts == 2 && snapshots[0].cvl == 300 && snapshots[0].ap[0] == 0 &&
+          snapshots[0].bp[0] == 100000 && snapshots[0].bs[0] == 200,
+          "unrelated cancel must settle the market order and thaw before cancellation");
+    engine.process(report(7, 103, 102, 101000, 200));
+    engine.process(report(8, 104, 0, 0, 200));
+    engine.finish();
+    check(snapshots.size() == 2 && snapshots[1].sno == 8 && snapshots[1].bs[0] == 0 &&
+          snapshots[1].nts == 2, "market remainder must be cancellable under its original ID");
+}
+
+void unrelated_cancel_without_market_fills() {
+    MatchingEngine engine;
+    engine.process(order(1, Side::Buy, OrderType::Limit, 100000, 100));
+    std::vector<Snapshot> snapshots;
+    engine.set_snapshot_sink([&](const Snapshot& s) { snapshots.push_back(s); });
+    engine.process(order(2, Side::Buy, OrderType::Market, 0, 300));
+    engine.process(report(3, 101, 0, 0, 100));
+    check(snapshots.size() == 1 && snapshots[0].sno == 3 && snapshots[0].nts == 0 &&
+          engine.book().bids.empty(), "unfilled market order blocked the cancel");
+    engine.finish();
+}
+
 void wait_for_reports() {
     MatchingEngine engine;
     engine.process(order(1, Side::Sell, OrderType::Limit, 100000, 100));
@@ -106,6 +146,8 @@ int main() {
     try {
         buy_across_fifo_orders();
         sell_exact_level_and_thaw();
+        unrelated_cancel_ends_market();
+        unrelated_cancel_without_market_fills();
         wait_for_reports();
         empty_opposite_side();
     } catch (const std::exception& error) {

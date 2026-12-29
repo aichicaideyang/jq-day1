@@ -83,8 +83,6 @@ private:
         Price initial_best;
         Qty filled_qty = 0;
         std::vector<Trade> fills{};
-        // These snapshots follow the market order even if its fills arrive later.
-        std::vector<Trade> deferred_cancels{};
     };
 
     MarketMode market_mode_;
@@ -107,8 +105,7 @@ private:
     void emit_snapshot(const auto& message) const;
     void record_fill(const Fill& fill);
     void process_market_report(const Trade& trade);
-    void finalize_market(bool cancelled = false, bool emit_order_snapshot = true,
-                         bool process_deferred_cancels = true);
+    void finalize_market(bool cancelled = false, bool emit_order_snapshot = true);
     void apply_market(const PendingMarket& market, bool cancelled, bool emit_order_snapshot,
                       auto& own, auto& opposite);
     void process_cancel(const Trade& trade);
