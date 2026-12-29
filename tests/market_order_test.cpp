@@ -116,17 +116,57 @@ void sell_after_cross_with_thaw_and_cancel() {
     engine.set_snapshot_sink([&](const Snapshot& s) { snapshots.push_back(s); });
     engine.process(order(7, Side::Sell, OrderType::Market, 99800, 300));
     engine.process(report(8, 101, 107, 100000, 100));
-    engine.process(report(9, 105, 0, 0, 70));
-    check(snapshots.empty(), "unrelated cancel must wait for the market order");
-    engine.process(report(10, 102, 107, 99900, 100));
-    check(snapshots.size() == 2 && snapshots[0].sno == 7 && snapshots[0].nts == 4 &&
+    engine.process(report(9, 102, 107, 99900, 100));
+    check(snapshots.size() == 1 && snapshots[0].sno == 7 && snapshots[0].nts == 4 &&
           snapshots[0].cvl == 350 && snapshots[0].cto == 34920000 && snapshots[0].lpr == 99000 &&
-          snapshots[0].bs[0] == 70 && snapshots[1].sno == 9 && snapshots[1].bs[0] == 0,
-          "expected market snapshot including thaw, then deferred cancel");
+          snapshots[0].bs[0] == 70, "expected market snapshot including thaw");
+    engine.process(report(10, 105, 0, 0, 70));
+    check(snapshots.size() == 2 && snapshots[1].sno == 10 && snapshots[1].bs[0] == 0,
+          "cancel must not wait for outstanding confirmations");
     engine.process(report(11, 103, 107, 99800, 100));
     engine.process(report(12, 104, 106, 99000, 50));
     engine.finish();
     check(snapshots.size() == 2 && engine.stats().nts == 4, "duplicate cross or thaw");
+}
+
+void unrelated_cancel_ends_market() {
+    MatchingEngine engine;
+    engine.enable_price_cage();
+    engine.process(order(1, Side::Sell, OrderType::Limit, 100000, 100));
+    engine.process(order(2, Side::Sell, OrderType::Limit, 101000, 200));
+    engine.process(order(3, Side::Buy, OrderType::Limit, 103000, 250));  // Frozen.
+    std::vector<Snapshot> snapshots;
+    engine.set_snapshot_sink([&](const Snapshot& s) { snapshots.push_back(s); });
+    engine.process(order(4, Side::Buy, OrderType::Market, 0, 300));
+    engine.process(report(5, 104, 101, 100000, 100));
+    check(snapshots.empty(), "still waiting at the initial best");
+
+    // Ending 104's aggressive phase rests 200 shares and lets 103 thaw.
+    // Only after 103 trades against 102 can its last 50 shares be cancelled.
+    const auto cancel = report(6, 103, 0, 0, 50);
+    engine.process(cancel);
+    check(snapshots.size() == 1 && snapshots[0].sno == cancel.sequenceNo &&
+          snapshots[0].asn == cancel.ApplSeqNum && snapshots[0].caa == cancel.clockAtArrival &&
+          snapshots[0].nts == 2 && snapshots[0].cvl == 300 && snapshots[0].ap[0] == 0 &&
+          snapshots[0].bp[0] == 100000 && snapshots[0].bs[0] == 200,
+          "unrelated cancel must settle the market order and thaw before cancellation");
+    engine.process(report(7, 103, 102, 101000, 200));
+    engine.process(report(8, 104, 0, 0, 200));
+    engine.finish();
+    check(snapshots.size() == 2 && snapshots[1].sno == 8 && snapshots[1].bs[0] == 0 &&
+          snapshots[1].nts == 2, "market remainder must be cancellable under its original ID");
+}
+
+void unrelated_cancel_without_market_fills() {
+    MatchingEngine engine;
+    engine.process(order(1, Side::Buy, OrderType::Limit, 100000, 100));
+    std::vector<Snapshot> snapshots;
+    engine.set_snapshot_sink([&](const Snapshot& s) { snapshots.push_back(s); });
+    engine.process(order(2, Side::Buy, OrderType::Market, 0, 300));
+    engine.process(report(3, 101, 0, 0, 100));
+    check(snapshots.size() == 1 && snapshots[0].sno == 3 && snapshots[0].nts == 0 &&
+          engine.book().bids.empty(), "unfilled market order blocked the cancel");
+    engine.finish();
 }
 
 void cross_then_cancel(Price price, Seq filled_levels) {
@@ -206,6 +246,8 @@ int main() {
         sell_exact_level_and_thaw();
         buy_after_first_cross();
         sell_after_cross_with_thaw_and_cancel();
+        unrelated_cancel_ends_market();
+        unrelated_cancel_without_market_fills();
         cross_then_cancel(0, 5);
         cross_then_cancel(100100, 2);
         reject_cross_out_of_fifo_order();

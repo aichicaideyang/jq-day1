@@ -68,7 +68,6 @@ class PendingMarket:
     initial_best: int
     filled_qty: int = 0
     fills: list = field(default_factory=list)
-    deferred_cancels: list = field(default_factory=list)
 
 
 class BookSide:
@@ -287,7 +286,7 @@ class Replay:
         self.match(order)
         return True
 
-    def finalize_market(self, event, cancelled=False, process_deferred=True):
+    def finalize_market(self, cancelled=False):
         market = self.pending_market
         if market is None:
             return
@@ -319,14 +318,10 @@ class Replay:
                         remaining,
                     )
                     own.add(passive)
-        deferred = list(market.deferred_cancels)
         self.pending_market = None
-        if process_deferred:
-            for cancel in deferred:
-                self.process_trade(cancel[0], cancel[1])
 
     def process_order(self, event):
-        self.finalize_market(event)
+        self.finalize_market()
         self.release_frozen(event)
         order = event.message
         if self.outside_price_cage(order):
@@ -381,7 +376,7 @@ class Replay:
         if trade.exec_type == "4":
             if trade.trade_qty != remaining:
                 raise ValueError("market cancellation quantity mismatch")
-            self.finalize_market(event, cancelled=True)
+            self.finalize_market(cancelled=True)
             self.release_frozen(event)
             self.observe(event, "after-market-cancel")
             return
@@ -390,11 +385,8 @@ class Replay:
         market.fills.append(trade)
         market.filled_qty += trade.trade_qty
         if market.filled_qty == market.order.qty:
-            deferred = list(market.deferred_cancels)
-            self.finalize_market(event, process_deferred=False)
+            self.finalize_market()
             self.release_frozen(event)
-            for cancel_event, cancel_trade in deferred:
-                self.process_trade(cancel_event, cancel_trade)
         self.observe(event, "after-market-report")
 
     def process_trade(self, event, trade):
@@ -406,13 +398,13 @@ class Replay:
                     and trade.transact_time >= AFTERNOON_START
                 )
             ):
-                self.finalize_market(event)
+                self.finalize_market()
             elif self.references_pending(trade):
                 self.process_market_report(event, trade)
                 return
             elif trade.exec_type == "4":
-                self.pending_market.deferred_cancels.append((event, trade))
-                return
+                self.finalize_market()
+                self.release_frozen(event)
 
         if trade.exec_type == "4":
             self.process_cancel(event, trade)
