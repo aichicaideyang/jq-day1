@@ -72,6 +72,11 @@ public:
     // False means deferred or discarded. Only the snapshot sink determines output.
     bool process(Order order, const Trade* next_trade = nullptr);
     void process(const Trade& trade);
+    // Recover a CYB trade that arrived before the best-price cancellation that
+    // released its frozen order. The first trade is consumed and its snapshot
+    // is emitted immediately. The later cancellation is only an acknowledgement.
+    bool recover_cyb_trade_before_cancel(const Trade& trade);
+    bool has_pending_cyb_recovery() const { return pending_cyb_recovery_.has_value(); }
     void finish();
 
     const OrderBook& book() const { return book_; }
@@ -91,6 +96,13 @@ private:
         }
     };
 
+    struct PendingCybRecovery {
+        bool cancelled_bid;
+        OrderId cancelled_id;
+        Qty cancelled_qty;
+        std::uint64_t transact_time;
+    };
+
     MarketMode market_mode_;
     bool price_cage_enabled_ = false;
     Price price_tick_size_ = 100;
@@ -98,6 +110,7 @@ private:
     TradeStats stats_;
     std::deque<Fill> pending_fills_;
     std::optional<PendingMarket> pending_market_;
+    std::optional<PendingCybRecovery> pending_cyb_recovery_;
     // Automatically cancelled orders may receive a full-size cancellation in the feed.
     std::unordered_map<OrderId, Qty> cancelled_bids_, cancelled_asks_;
     using FrozenOrders = std::map<Seq, Order>;

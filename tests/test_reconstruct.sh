@@ -55,4 +55,14 @@ CSV
 [[ $(wc -l <"$tmp_dir/snapshot.csv") -eq 5 ]]
 grep -q '^1005,300001,5,105,93000000,1,50,495\.00,' "$tmp_dir/snapshot.csv"
 
+# Without the inferred cancellation, the early trade recovery must fail at
+# end of input after its speculative snapshot has already been emitted.
+head -n 2 "$tmp_dir/trade.csv" >"$tmp_dir/trade_missing_cancel.csv"
+if "$reconstruct" "$tmp_dir/order.csv" "$tmp_dir/trade_missing_cancel.csv" \
+    "$tmp_dir/missing_cancel_snapshot.csv" --cyb-freezing \
+    >"$tmp_dir/missing_cancel.log" 2>&1; then
+    echo "expected missing-cancel recovery to fail" >&2
+    exit 1
+fi
+
 echo "test_reconstruct: passed"

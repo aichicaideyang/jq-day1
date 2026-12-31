@@ -273,6 +273,79 @@ void MatchingEngine::release_frozen() {
     }
 }
 
+bool MatchingEngine::recover_cyb_trade_before_cancel(const Trade& trade) {
+    if (!price_cage_enabled_ || trade.ExecType != ExecutionType::Trade ||
+        !is_continuous(trade.TransactTime) || pending_cyb_recovery_ ||
+        !pending_fills_.empty()) {
+        return false;
+    }
+
+    // A pending market with no received fills has no state to settle before
+    // the inferred cancellation. A partially reported market is ambiguous.
+    if (pending_market_ && !pending_market_->fills.empty()) return false;
+    if (pending_market_) {
+        finalize_market(false, false);
+        release_frozen();
+    }
+
+    const auto bid_frozen = frozen_index_.find(trade.BidApplSeqNum);
+    const auto offer_frozen = frozen_index_.find(trade.OfferApplSeqNum);
+    if ((bid_frozen == frozen_index_.end()) == (offer_frozen == frozen_index_.end()))
+        return false;
+
+    const bool frozen_buy = bid_frozen != frozen_index_.end();
+    const auto frozen = frozen_buy ? bid_frozen : offer_frozen;
+    const auto& frozen_order = frozen->second->second;
+
+    // The trade must reference the frozen order on its own side and must have
+    // crossed the visible best quote that the missing cancellation removed.
+    // With one cancellation, its passive order must be the FIFO head at the
+    // next visible price level. Searching arbitrary deeper levels would allow
+    // a trade that still needs another best-price cancellation to be inferred.
+    if (frozen_buy) {
+        if (trade.BidApplSeqNum != frozen_order.ApplSeqNum || book_.asks.empty()) {
+            return false;
+        }
+        const auto best = book_.asks.levels().begin();
+        auto next = best;
+        ++next;
+        if (next == book_.asks.levels().end() || trade.TradePrice != next->first ||
+            next->second.orders.empty() ||
+            next->second.orders.front().ApplSeqNum != trade.OfferApplSeqNum ||
+            best->second.orders.size() != 1) {
+            return false;
+        }
+        const auto cancelled = best->second.orders.front();
+        pending_cyb_recovery_ = PendingCybRecovery{
+            false, cancelled.ApplSeqNum, cancelled.OrderQty, trade.TransactTime};
+        book_.asks.reduce(cancelled.ApplSeqNum, cancelled.OrderQty);
+    } else {
+        if (trade.OfferApplSeqNum != frozen_order.ApplSeqNum || book_.bids.empty()) {
+            return false;
+        }
+        const auto best = book_.bids.levels().begin();
+        auto next = best;
+        ++next;
+        if (next == book_.bids.levels().end() || trade.TradePrice != next->first ||
+            next->second.orders.empty() ||
+            next->second.orders.front().ApplSeqNum != trade.BidApplSeqNum ||
+            best->second.orders.size() != 1) {
+            return false;
+        }
+        const auto cancelled = best->second.orders.front();
+        pending_cyb_recovery_ = PendingCybRecovery{
+            true, cancelled.ApplSeqNum, cancelled.OrderQty, trade.TransactTime};
+        book_.bids.reduce(cancelled.ApplSeqNum, cancelled.OrderQty);
+    }
+
+    release_frozen();
+    // The inferred cancellation must have released a prediction matching the
+    // first early trade. Consume it here so the feed trade is not double-counted.
+    confirm_fill(trade);
+    emit_snapshot(trade);
+    return true;
+}
+
 bool MatchingEngine::process(Order order, const Trade* next_trade) {
     // A new Order carries the next visible book state. Apply an unfinished
     // market order before it, but let this Order's Snapshot represent both.
@@ -416,6 +489,27 @@ void MatchingEngine::process_cancel(const Trade& trade) {
 }
 
 void MatchingEngine::process(const Trade& trade) {
+    if (pending_cyb_recovery_) {
+        const auto& recovery = *pending_cyb_recovery_;
+        if (trade.TransactTime != recovery.transact_time)
+            throw std::runtime_error("missing CYB cancellation before TransactTime changed");
+        if (trade.ExecType == ExecutionType::Cancel) {
+            const bool cancelled_bid = trade.BidApplSeqNum != 0;
+            const OrderId cancelled_id = cancelled_bid ? trade.BidApplSeqNum : trade.OfferApplSeqNum;
+            if (cancelled_bid != recovery.cancelled_bid || cancelled_id != recovery.cancelled_id ||
+                trade.TradeQty != recovery.cancelled_qty) {
+                throw std::runtime_error("CYB cancellation does not match the inferred best-price cancellation");
+            }
+            pending_cyb_recovery_.reset();
+            return;
+        }
+        if (trade.ExecType == ExecutionType::Trade) {
+            confirm_fill(trade);
+            return;
+        }
+        throw std::runtime_error("unexpected execution type during CYB recovery");
+    }
+
     if (pending_market_) {
         const auto start = pending_market_->order.TransactTime;
         if (!is_continuous(trade.TransactTime) ||
@@ -449,6 +543,8 @@ void MatchingEngine::process(const Trade& trade) {
 }
 
 void MatchingEngine::finish() {
+    if (pending_cyb_recovery_)
+        throw std::runtime_error("end of input before inferred CYB cancellation");
     finalize_market();
     release_frozen();
     if (!pending_fills_.empty())

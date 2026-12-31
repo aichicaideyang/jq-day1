@@ -17,10 +17,15 @@ Order order(Seq seq, Side side, OrderType type, Price price, Qty qty) {
             100 + seq, side, type, price, qty};
 }
 
-Trade report(Seq seq, OrderId buy, OrderId sell, Price price, Qty qty) {
+Trade report_at(Seq seq, std::uint64_t transact_time, OrderId buy, OrderId sell,
+               Price price, Qty qty) {
     const auto type = buy && sell ? ExecutionType::Trade : ExecutionType::Cancel;
-    return {seq, 1000 + static_cast<std::int64_t>(seq), 1, 300001, 93'000'000 + seq,
+    return {seq, 1000 + static_cast<std::int64_t>(seq), 1, 300001, transact_time,
             100 + seq, type, buy, sell, price, qty, price * qty};
+}
+
+Trade report(Seq seq, OrderId buy, OrderId sell, Price price, Qty qty) {
+    return report_at(seq, 93'000'000 + seq, buy, sell, price, qty);
 }
 
 void buy_across_fifo_orders() {
@@ -169,6 +174,77 @@ void unrelated_cancel_without_market_fills() {
     engine.finish();
 }
 
+void cyb_trade_before_cancel_recovers_immediately() {
+    MatchingEngine engine;
+    engine.enable_price_cage();
+    engine.process(order(1, Side::Sell, OrderType::Limit, 100000, 100));
+    engine.process(order(2, Side::Sell, OrderType::Limit, 101000, 200));
+    engine.process(order(3, Side::Buy, OrderType::Limit, 103000, 250));  // Frozen.
+
+    std::vector<Snapshot> snapshots;
+    engine.set_snapshot_sink([&](const Snapshot& s) { snapshots.push_back(s); });
+    const auto first_trade = report_at(4, 93'000'000, 103, 102, 101000, 200);
+    try {
+        engine.process(first_trade);
+    } catch (const TradeMismatch&) {
+        check(engine.recover_cyb_trade_before_cancel(first_trade),
+              "expected CYB recovery for a frozen-order trade");
+    }
+    check(snapshots.size() == 1 && snapshots.front().sno == first_trade.sequenceNo &&
+          snapshots.front().asn == first_trade.ApplSeqNum &&
+          snapshots.front().caa == first_trade.clockAtArrival &&
+          snapshots.front().nts == 1 && snapshots.front().cvl == 200 &&
+          snapshots.front().cto == 20200000 && engine.book().asks.empty() &&
+          engine.book().bids.best_price() == 103000 &&
+          engine.book().bids.best_order().OrderQty == 50,
+          "early CYB snapshot did not include the inferred cancel and thaw");
+
+    engine.process(report_at(5, 93'000'000, 0, 101, 0, 100));
+    check(snapshots.size() == 1 && engine.stats().nts == 1 && engine.stats().cvl == 200,
+          "actual cancellation must only acknowledge the recovery");
+    engine.finish();
+}
+
+void cyb_recovery_requires_cancel() {
+    MatchingEngine engine;
+    engine.enable_price_cage();
+    engine.process(order(1, Side::Sell, OrderType::Limit, 100000, 100));
+    engine.process(order(2, Side::Sell, OrderType::Limit, 101000, 200));
+    engine.process(order(3, Side::Buy, OrderType::Limit, 103000, 250));
+    const auto first_trade = report_at(4, 93'000'000, 103, 102, 101000, 200);
+    try {
+        engine.process(first_trade);
+    } catch (const TradeMismatch&) {
+        check(engine.recover_cyb_trade_before_cancel(first_trade),
+              "expected CYB recovery before missing-cancel check");
+    }
+    try {
+        engine.finish();
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    throw std::runtime_error("missing CYB cancellation was accepted");
+}
+
+void cyb_recovery_rejects_a_deeper_trade() {
+    MatchingEngine engine;
+    engine.enable_price_cage();
+    engine.process(order(1, Side::Sell, OrderType::Limit, 100000, 100));
+    engine.process(order(2, Side::Sell, OrderType::Limit, 101000, 100));
+    engine.process(order(3, Side::Sell, OrderType::Limit, 102000, 100));
+    engine.process(order(4, Side::Buy, OrderType::Limit, 103000, 100));
+    const auto deeper_trade = report_at(5, 93'000'000, 104, 103, 102000, 100);
+    try {
+        engine.process(deeper_trade);
+    } catch (const TradeMismatch&) {
+        check(!engine.recover_cyb_trade_before_cancel(deeper_trade),
+              "a single best-price cancellation must not infer a deeper trade");
+        engine.finish();
+        return;
+    }
+    throw std::runtime_error("deeper trade was accepted without the adjacent cancellation");
+}
+
 void cross_then_cancel(Price price, Seq filled_levels) {
     MatchingEngine engine;
     for (Seq i = 0; i < 6; ++i)
@@ -248,6 +324,9 @@ int main() {
         sell_after_cross_with_thaw_and_cancel();
         unrelated_cancel_ends_market();
         unrelated_cancel_without_market_fills();
+        cyb_trade_before_cancel_recovers_immediately();
+        cyb_recovery_requires_cancel();
+        cyb_recovery_rejects_a_deeper_trade();
         cross_then_cancel(0, 5);
         cross_then_cancel(100100, 2);
         reject_cross_out_of_fifo_order();
